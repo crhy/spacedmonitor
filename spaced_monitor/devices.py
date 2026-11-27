@@ -67,21 +67,41 @@ def device_rows(snap):
             except OSError:
                 name = "Exited or inaccessible process"
             process_rows.append((f"{name} · PID {pid}", f"{used / 1024**2:,.1f} MiB"))
-        gpu_rows["vram:" + g.device_id] = ("GPU memory · " + (g.name or "GPU"),
-            fmt.pair_gb(g.mem_used, g.mem_total), [
-                ("Device identity", g.device_id), ("Used / total", fmt.pair_gb(g.mem_used, g.mem_total)),
+        if g.shared:
+            memory_rows = [
+                ("Shared memory (system RAM)", fmt.bytes_gb(g.mem_total)),
+                ("Shared memory usage", "Not reported by the iGPU driver without root"),
+            ]
+            memory_summary = fmt.bytes_gb(g.mem_total)
+        else:
+            memory_rows = [
+                ("VRAM used / total", fmt.pair_gb(g.mem_used, g.mem_total)),
+                ("VRAM available", fmt.bytes_gb(g.mem_total - g.mem_used)
+                 if g.mem_total is not None and g.mem_used is not None else "Unavailable"),
+            ]
+            memory_summary = fmt.pair_gb(g.mem_used, g.mem_total)
+        gpu_rows["vram:" + g.device_id] = (
+            ("Shared memory · " if g.shared else "GPU memory · ") + (g.name or "GPU"),
+            memory_summary, [
+                ("Device identity", g.device_id),
+                ("Used / total", memory_summary),
                 ("Process allocations", "Unavailable from this driver" if g.memory_processes is None else
                  "Reported compute and graphics allocations; totals can exclude driver allocations and shared memory")
             ] + (process_rows or ([("Processes", "No process allocations reported")] if g.memory_processes is not None else [])))
-        gpu_rows["gpu:" + g.device_id] = (g.name or "GPU", f"{fmt.percent(g.percent)} · {fmt.temp(g.temp_c)} · {fmt.pair_gb(g.mem_used, g.mem_total)}", [
-            ("Model", g.name or "Unavailable"), ("Device identity", g.device_id),
-            ("Driver", g.driver or "Unavailable"), ("PCIe link", g.pci_link or "Unavailable"),
-            ("Usage", fmt.percent(g.percent)), ("Temperature", fmt.temp(g.temp_c)),
-            ("Board power", fmt.watts(g.power_w)),
-            ("VRAM used / total", fmt.pair_gb(g.mem_used, g.mem_total)),
-            ("VRAM available", fmt.bytes_gb(g.mem_total - g.mem_used)
-             if g.mem_total is not None and g.mem_used is not None else "Unavailable"),
-        ])
+        frequency_rows = []
+        if g.freq_mhz is not None:
+            frequency_rows.append(("Frequency", fmt.ghz(g.freq_mhz)))
+        if g.freq_max_mhz is not None:
+            frequency_rows.append(("Reported frequency range", f"{fmt.ghz(g.freq_mhz)} – {fmt.ghz(g.freq_max_mhz)}"
+                                   if g.freq_mhz is not None else fmt.ghz(g.freq_max_mhz)))
+        gpu_rows["gpu:" + g.device_id] = (g.name or "GPU",
+            f"{fmt.percent(g.percent)} · {fmt.temp(g.temp_c)} · {memory_summary}", [
+                ("Model", g.name or "Unavailable"), ("Device identity", g.device_id),
+                ("Driver", g.driver or "Unavailable"), ("PCIe link", g.pci_link or "Unavailable"),
+                ("Usage", fmt.percent(g.percent)),
+                ("Temperature", fmt.temp(g.temp_c) + (f" {g.temp_label}" if g.temp_label else "")),
+                ("Board power", fmt.watts(g.power_w)),
+            ] + frequency_rows + memory_rows)
     return {"cpu": rows.pop("cpu"), "memory": rows.pop("memory"), **gpu_rows, **rows}
 
 
@@ -112,14 +132,23 @@ def device_metrics(snap, key):
     for g in gpu_devices(snap):
         if key == "vram:" + g.device_id:
             total = g.mem_total / 1024**3 if g.mem_total else None
+            if g.shared:
+                return [("Shared memory", total, "GiB", total)]
             return [("Used", g.mem_used / 1024**3 if g.mem_used is not None else None, "GiB", total),
                     ("Available", max(0, g.mem_total - g.mem_used) / 1024**3
                      if g.mem_total is not None and g.mem_used is not None else None, "GiB", total)]
         if key == "gpu:" + g.device_id:
-            return [("Usage", g.percent, "%", 100), ("Temperature", g.temp_c, "°C", 120),
-                    ("Board power", g.power_w, "W", None),
-                    ("VRAM used", g.mem_used / 1024**3 if g.mem_used is not None else None,
-                     "GiB", g.mem_total / 1024**3 if g.mem_total else None)]
+            metrics = [("Usage", g.percent, "%", 100), ("Temperature", g.temp_c, "°C", 120),
+                       ("Board power", g.power_w, "W", None)]
+            if g.freq_mhz is not None:
+                metrics.append(("Frequency", g.freq_mhz, "MHz", g.freq_max_mhz))
+            if g.shared:
+                metrics.append(("Shared memory", g.mem_total / 1024**3 if g.mem_total else None,
+                                "GiB", g.mem_total / 1024**3 if g.mem_total else None))
+            else:
+                metrics.append(("VRAM used", g.mem_used / 1024**3 if g.mem_used is not None else None,
+                                "GiB", g.mem_total / 1024**3 if g.mem_total else None))
+            return metrics
     if key == "storage":
         return [("Read", snap.disk.read_bps / 1024**2, "MiB/s", None),
                 ("Write", snap.disk.write_bps / 1024**2, "MiB/s", None),
