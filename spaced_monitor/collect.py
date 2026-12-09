@@ -83,7 +83,14 @@ class GpuExtra:
 
 @dataclass
 class GpuInfo:
-    """GPU model, utilisation, temperature, power and memory (bytes)."""
+    """GPU model, utilisation, temperature, power and memory (bytes).
+
+    The Intel integrated (i915) reader adds: a clock reading (freq_mhz,
+    freq_max_mhz, MHz), a shared pool instead of discrete VRAM (shared=True,
+    mem_total holds the aperture / RAM share and mem_used stays None because the
+    iGPU driver reports no per-process usage without root), and a temp_label
+    when the only temperature is the CPU package (the iGPU has no own sensor).
+    """
     name: Optional[str]
     percent: Optional[float]
     temp_c: Optional[float]
@@ -94,6 +101,10 @@ class GpuInfo:
     driver: Optional[str] = None
     pci_link: Optional[str] = None
     memory_processes: Optional[dict] = None
+    freq_mhz: Optional[float] = None
+    freq_max_mhz: Optional[float] = None
+    shared: bool = False
+    temp_label: str = ""
 
 
 @dataclass
@@ -508,12 +519,16 @@ def gpu(run: Callable = None, drm_root: str = "/sys/class/drm") -> Optional[GpuI
     return amd_gpu(root=drm_root)
 
 
-def all_gpus(run: Callable = None, drm_root: str = "/sys/class/drm") -> list[GpuInfo]:
+def all_gpus(run: Callable = None, drm_root: str = "/sys/class/drm",
+             intel: "IntelGpu" = None) -> list[GpuInfo]:
     """All NVIDIA and DRM devices, without conflating identical model names.
 
     NVML is preferred; its fallback is one batched, bounded command. DRM
     supplies AMD/Intel devices even when NVIDIA devices are also present.
-    Only already exposed read-only sysfs attributes are accessed.
+    Only already exposed read-only sysfs attributes are accessed. When *intel*
+    is given, Intel integrated (i915) cards additionally get busy %, frequency,
+    shared memory and power from sysfs; it keeps busy/power deltas between
+    samples, so pass one instance for the whole session.
     """
     from spaced_monitor import nvml
     devices = []
@@ -576,10 +591,13 @@ def all_gpus(run: Callable = None, drm_root: str = "/sys/class/drm") -> list[Gpu
                 temp = raw_temp / 1000
             if raw_power is not None:
                 power = raw_power / 1e6
-        devices.append(GpuInfo(name, _read_num(os.path.join(dev, "gpu_busy_percent")),
-                               temp, power, _as_int(_read_num(os.path.join(dev, "mem_info_vram_used"))),
-                               _as_int(_read_num(os.path.join(dev, "mem_info_vram_total"))),
-                               identity, driver))
+        card_gpu = GpuInfo(name, _read_num(os.path.join(dev, "gpu_busy_percent")),
+                           temp, power, _as_int(_read_num(os.path.join(dev, "mem_info_vram_used"))),
+                           _as_int(_read_num(os.path.join(dev, "mem_info_vram_total"))),
+                           identity, driver)
+        if intel is not None and intel.is_intel(vendor):
+            intel.augment(card, card_gpu)
+        devices.append(card_gpu)
     # Driver enumeration puts NVIDIA's primary adapter first. Sorting UUIDs
     # instead arbitrarily reversed adapters and promoted the integrated GPU.
     return devices
@@ -703,6 +721,162 @@ class CpuPower:
         return delta / dt / 1e6
 
 
+def _first_readable(paths: list) -> Optional[str]:
+    """The first sysfs path that exists and is readable, or None.
+
+    Only already-exposed read-only attributes are touched; a missing or
+    root-only file is simply skipped, so the reader never needs elevated
+    privileges.
+    """
+    for path in paths:
+        try:
+            if os.access(path, os.R_OK) and not os.path.isdir(path):
+                return path
+        except OSError:
+            continue
+    return None
+
+
+class IntelGpu:
+    """Read an Intel integrated GPU (i915) from sysfs as a normal user.
+
+    Discrete cards (AMD/NVIDIA) report busy, temperature and VRAM through a
+    handful of hwmon/sysfs files; the iGPU exposes none of them. These are the
+    readings a non-root Spaced Monitor can reach:
+
+    * busy % from the rc6 (render-idle) residency counter: the GPU is busy for
+      the fraction of wall-clock time it did not spend in rc6, so
+      busy = 1 - delta(rc6_ms) / delta(now_ms). Newer kernels keep the counter
+      under ``cardN/gt/gt0/``; older ones under ``cardN/power/``.
+    * clock frequency from ``gt_act_freq_mhz`` (actual) or ``gt_cur_freq_mhz``
+      (requested), with ``gt_max_freq_mhz`` for the scale.
+    * memory: the iGPU shares system RAM, so the pool shown is the i915
+      aperture when a readable one exists, otherwise the RAM share (MemTotal).
+      Per-process usage is never reported without root, so it stays None.
+    * power from the RAPL "uncore"/"gpu"/"gt" powercap domain when its energy
+      counter is readable, otherwise hidden.
+
+    Each reading is optional: an absent or unreadable attribute yields None and
+    the card still draws with the same look as the NVIDIA/AMD cards.
+    """
+
+    def __init__(self, drm_root: str = "/sys/class/drm",
+                 power_root: str = "/sys/class/powercap",
+                 clock: Callable[[], float] = time.monotonic,
+                 mem_total: Optional[int] = None) -> None:
+        self._drm_root = drm_root
+        self._power_root = power_root
+        self._clock = clock
+        self._mem_total = mem_total
+        self._rc6_prev: dict = {}      # card -> (timestamp, rc6_ms)
+        self._energy_prev: dict = {}   # power zone -> (timestamp, energy_uj)
+
+    def is_intel(self, vendor: Optional[str]) -> bool:
+        """True for the Intel PCI vendor id (i915 iGPUs and Arc dGPUs)."""
+        return (vendor or "").lower() == "0x8086"
+
+    def augment(self, card: str, gpu: GpuInfo) -> GpuInfo:
+        """Fill in busy %, frequency, shared memory and power for *card*."""
+        gpu.shared = True
+        rc6 = _first_readable([
+            os.path.join(card, "gt", "gt0", "rc6_residency_ms"),
+            os.path.join(card, "power", "rc6_residency_ms"),
+        ])
+        if rc6 is not None:
+            gpu.percent = self._busy(card, rc6)
+        act = _first_readable([
+            os.path.join(card, "gt", "gt0", "gt_act_freq_mhz"),
+            os.path.join(card, "gt_act_freq_mhz"),
+        ])
+        cur = _first_readable([
+            os.path.join(card, "gt", "gt0", "gt_cur_freq_mhz"),
+            os.path.join(card, "gt_cur_freq_mhz"),
+        ])
+        freq_path = act or cur
+        if freq_path is not None:
+            gpu.freq_mhz = _read_num(freq_path)
+        max_path = _first_readable([
+            os.path.join(card, "gt", "gt0", "gt_max_freq_mhz"),
+            os.path.join(card, "gt_max_freq_mhz"),
+        ])
+        if max_path is not None:
+            gpu.freq_max_mhz = _read_num(max_path)
+        gpu.mem_total = self._shared_total()
+        gpu.mem_used = None
+        zone = self._power_zone()
+        if zone is not None:
+            gpu.power_w = self._power(zone)
+        return gpu
+
+    def _busy(self, card: str, rc6_path: str) -> Optional[float]:
+        """Percent busy from the rc6 residency delta since the last sample."""
+        rc6 = _read_num(rc6_path)
+        if rc6 is None:
+            return None
+        now = self._clock()
+        prev = self._rc6_prev.get(card)
+        self._rc6_prev[card] = (now, rc6)
+        if prev is None:
+            return 0.0
+        prev_ts, prev_rc6 = prev
+        elapsed_ms = (now - prev_ts) * 1000.0
+        if elapsed_ms <= 0:
+            return 0.0
+        idle_ms = max(0.0, rc6 - prev_rc6)
+        idle = min(1.0, idle_ms / elapsed_ms)
+        return (1.0 - idle) * 100.0
+
+    def _power(self, zone: str) -> Optional[float]:
+        """Watts from the powercap domain's energy delta, or None if unreadable."""
+        energy = _read_num(os.path.join(zone, "energy_uj"))
+        if energy is None:
+            return None
+        now = self._clock()
+        prev = self._energy_prev.get(zone)
+        self._energy_prev[zone] = (now, energy)
+        if prev is None:
+            return None
+        prev_ts, prev_energy = prev
+        dt = now - prev_ts
+        if dt <= 0:
+            return None
+        delta = energy - prev_energy
+        if delta < 0:
+            rng = _read_num(os.path.join(zone, "max_energy_range_uj"))
+            if rng is None:
+                return None
+            delta += rng
+        return delta / dt / 1e6
+
+    def _power_zone(self) -> Optional[str]:
+        """The RAPL uncore/gpu/gt sub-domain of the CPU package, or None."""
+        for zone in sorted(glob.glob(os.path.join(self._power_root, "intel-rapl:0:*"))):
+            name = _read_first(os.path.join(zone, "name"))
+            if name and name.strip().lower() in ("uncore", "gpu", "gt"):
+                return zone
+        return None
+
+    def _shared_total(self) -> Optional[int]:
+        """The i915 aperture if readable, else the system RAM share (bytes)."""
+        if self._mem_total is not None:
+            return self._mem_total
+        for path in ("/proc/driver/i915/aperture_size",):
+            value = _read_num(path)
+            if value is not None:
+                return int(value)
+        try:
+            with open("/proc/meminfo", encoding="ascii", errors="replace") as fh:
+                for line in fh:
+                    if line.startswith("MemTotal:"):
+                        kb = _num(line.split()[1])
+                        if kb is not None:
+                            self._mem_total = int(kb * 1024)
+                            return self._mem_total
+        except (OSError, IndexError, ValueError):
+            pass
+        return None
+
+
 @dataclass
 class Snapshot:
     """One sample of everything the monitor shows."""
@@ -746,7 +920,11 @@ class Sampler:
         from spaced_monitor.suggestions import DiskActivity
         self._disk_activity = DiskActivity(clock=clock)
         self._power = CpuPower(root=power_root, clock=clock)
-        self._gpu_fn = gpu_fn if gpu_fn is not None else lambda: all_gpus(run=run, drm_root=drm_root)
+        # One Intel reader per session: it keeps the rc6-residency and powercap
+        # energy deltas between samples to derive iGPU busy % and watts.
+        self._intel = IntelGpu(drm_root=drm_root, power_root=power_root, clock=clock)
+        self._gpu_fn = gpu_fn if gpu_fn is not None else lambda: all_gpus(
+            run=run, drm_root=drm_root, intel=self._intel)
         self._legacy_gpu = gpu_fn is not None
         self._iface_fn = iface_fn if iface_fn is not None else lambda: interface_addresses(run)
         self._gpu_extra_fn = gpu_extra_fn if gpu_extra_fn is not None else lambda: nvidia_extra(run)
@@ -778,7 +956,6 @@ class Sampler:
         disk, net = self._rates.sample()
         info = self._gpu_fn()
         devices = info if isinstance(info, list) else ([info] if info else [])
-        info = devices[0] if devices else None
         # Every sensor chip and fan sits on a slow bus whose driver re-reads
         # the hardware once its ~1 s cache expires: the full list and the fans
         # are read every _SLOW_EVERY_S, the CPU temperature every sample.
@@ -790,8 +967,17 @@ class Sampler:
         if slow:
             self._temps_last = temperatures(once)
             self._fans_last = fans(self._ps)
+        cpu = self._cpu.sample(once)
+        # An Intel iGPU has no own temperature sensor on most CPUs: report the
+        # CPU package temperature and label it, so the card shows a reading and
+        # the temperature chart gains its GPU line instead of showing "—".
+        for g in devices:
+            if g.shared and g.temp_c is None and cpu.temp_c is not None:
+                g.temp_c = cpu.temp_c
+                g.temp_label = "(CPU package)"
+        info = devices[0] if devices else None
         return Snapshot(
-            cpu=self._cpu.sample(once),
+            cpu=cpu,
             memory=memory(self._ps),
             gpu=info,
             disk=disk,

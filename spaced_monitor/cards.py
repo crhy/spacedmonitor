@@ -284,6 +284,14 @@ class GpuMemoryCard(_MemoryLikeCard):
     def update(self, snapshot) -> None:
         """Refresh from a Snapshot."""
         gpu = snapshot.gpu
+        if gpu and gpu.shared:
+            self._title_lbl.set_text("Shared memory" + (f" · {gpu.name}" if gpu.name else ""))
+            self._gauge.set_percent(None)
+            self._big_lbl.set_text(fmt.bytes_gb(gpu.mem_total))
+            self._bar.set_segments([(1.0, self._pal.gpu_memory_start)])
+            self._legend.set_text("Shared with system RAM; usage is not reported without root")
+            self.queue_fit()
+            return
         self._title_lbl.set_text("VRAM" + (f" · {gpu.name}" if gpu else ""))
         if gpu and gpu.mem_total and gpu.mem_used is not None:
             used = gpu.mem_used
@@ -327,6 +335,7 @@ class TemperatureCard(Gtk.Box):
         self._cpu_val: float | None = None
         self._gpu_val: float | None = None
         self._gpu_name = "GPU"
+        self._gpu_tag = "GPU"
         vbox = _vbox(spacing=2)
         vbox.pack_start(self._title_lbl, False, False, 0)
         legend = _hbox(spacing=12)
@@ -367,6 +376,7 @@ class TemperatureCard(Gtk.Box):
             self._graph.expand_range(min(vals), max(vals))
         self._cpu_val, self._gpu_val = cpu, gpu
         self._gpu_name = snapshot.gpu.name if snapshot.gpu and snapshot.gpu.name else "GPU"
+        self._gpu_tag = "GPU (CPU package)" if snapshot.gpu and getattr(snapshot.gpu, "shared", False) else "GPU"
         self._gpu_lbl.set_tooltip_text(self._gpu_name)
         self._render_legend()
 
@@ -377,7 +387,7 @@ class TemperatureCard(Gtk.Box):
                  f"● CPU {fmt.temp(self._cpu_val)}"))
         self._gpu_lbl.set_markup(
             _dot(self._pal, self._pal.gpu_temp,
-                 f"● GPU {fmt.temp(self._gpu_val)}"))
+                 f"● {self._gpu_tag} {fmt.temp(self._gpu_val)}"))
 
 
 class DiskCard(Gtk.Box):
