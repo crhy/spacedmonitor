@@ -1,13 +1,59 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="Spaced Monitor">
-  <defs>
-    <linearGradient id="value" gradientUnits="userSpaceOnUse" x1="25.9" y1="86" x2="108" y2="64">
-      <stop offset="0" stop-color="#34d399"/>
-      <stop offset="1" stop-color="#3b82f6"/>
-    </linearGradient>
-  </defs>
-  <rect x="0" y="0" width="128" height="128" rx="24" ry="24" fill="#111a2e"/>
-  <path d="M 25.9 86 A 44 44 0 1 1 102.1 86" fill="none" stroke="#2a3550" stroke-width="10" stroke-linecap="round"/>
-  <path d="M 25.9 86 A 44 44 0 0 1 108 64" fill="none" stroke="url(#value)" stroke-width="10" stroke-linecap="round"/>
-  <text x="64" y="64" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="44" font-weight="bold" fill="#ffffff">S</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+<title id="title">Spaced Monitor</title>
+<desc id="desc">A polished silver monitor with plum glass, a luminous green-to-violet system gauge, a cyan activity trace and the Spaced S medallion.</desc>
+<defs>
+ <linearGradient id="metal" x1="0" y1="0" x2=".84" y2="1" gradientUnits="objectBoundingBox">
+  <stop stop-color="#fcfdff"/><stop offset=".16" stop-color="#bbc5da"/><stop offset=".32" stop-color="#5c627c"/><stop offset=".49" stop-color="#dce3f1"/><stop offset=".57" stop-color="#fcfdff"/><stop offset=".75" stop-color="#767c93"/><stop offset="1" stop-color="#333044"/>
+ </linearGradient>
+ <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#eef0ff"/><stop offset=".12" stop-color="#8b87a8"/><stop offset=".5" stop-color="#49445f"/><stop offset="1" stop-color="#acacc6"/></linearGradient>
+ <linearGradient id="neck" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#57586c"/><stop offset=".32" stop-color="#cfd5e6"/><stop offset=".55" stop-color="#f6f5ff"/><stop offset="1" stop-color="#666378"/></linearGradient>
+ <linearGradient id="foot" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#e4e5f4"/><stop offset=".45" stop-color="#a6a9c0"/><stop offset=".55" stop-color="#535266"/><stop offset="1" stop-color="#282637"/></linearGradient>
+ <radialGradient id="glass" cx=".28" cy=".05" r="1"><stop stop-color="#392351"/><stop offset=".54" stop-color="#1d172e"/><stop offset="1" stop-color="#0b111e"/></radialGradient>
+ <linearGradient id="sheen" x1="0" y1="0" x2=".65" y2="1"><stop stop-color="#e9d9ff" stop-opacity=".18"/><stop offset=".7" stop-color="#b69bff" stop-opacity=".015"/><stop offset="1" stop-color="#a57eff" stop-opacity="0"/></linearGradient>
+ <linearGradient id="spectrum" x1="154" y1="220" x2="358" y2="220" gradientUnits="userSpaceOnUse"><stop stop-color="#39db8b"/><stop offset=".44" stop-color="#30c3ed"/><stop offset=".77" stop-color="#7185fb"/><stop offset="1" stop-color="#b37cff"/></linearGradient>
+ <linearGradient id="trace" x1="92" y1="0" x2="420" y2="0" gradientUnits="userSpaceOnUse"><stop stop-color="#31d9ba"/><stop offset=".52" stop-color="#69e5ff"/><stop offset="1" stop-color="#a18fff"/></linearGradient>
+ <linearGradient id="needle" x1="246" y1="247" x2="314" y2="164" gradientUnits="userSpaceOnUse"><stop stop-color="#8991b8"/><stop offset=".35" stop-color="#f4f6ff"/><stop offset="1" stop-color="#fff"/></linearGradient>
+ <clipPath id="screen"><rect x="64" y="84" width="384" height="282" rx="27"/></clipPath>
+</defs>
+<!-- A restrained silhouette shadow uses paths, keeping every element vector. -->
+<path d="M157 463c0-9 44-16 99-16s99 7 99 16-44 13-99 13-99-4-99-13Z" fill="#10101c" opacity=".16"/>
+<!-- Sculpted alloy pedestal -->
+<path d="M228 379h56l8 54 47 14c8 3 9 12-2 14H175c-11-2-10-11-2-14l47-14Z" fill="#252333" stroke="#161524" stroke-width="2"/>
+<path d="M232 381h48l6 54h-60Z" fill="url(#neck)"/>
+<path d="m226 433-53 15c-3 1-5 4-2 6h170c3-2 1-5-2-6l-53-15Z" fill="url(#foot)"/>
+<path d="M180 448h152" fill="none" stroke="#f5f3ff" stroke-width="1.4" opacity=".65"/>
+<!-- Chamfered monitor chassis -->
+<rect x="38" y="59" width="436" height="348" rx="45" fill="#191724"/>
+<rect x="38" y="52" width="436" height="348" rx="45" fill="url(#metal)" stroke="#2d2b42" stroke-width="2"/>
+<rect x="43" y="57" width="426" height="338" rx="40" fill="none" stroke="url(#rim)" stroke-width="2"/>
+<rect x="56" y="76" width="400" height="298" rx="34" fill="#0a0b14" stroke="#f0ebff" stroke-opacity=".4" stroke-width="1.5"/>
+<rect x="64" y="84" width="384" height="282" rx="27" fill="url(#glass)"/>
+<g clip-path="url(#screen)">
+ <!-- Fine oscilloscope grid, understated at large sizes and quiet at launcher sizes -->
+ <path d="M96 123H416M96 171H416M96 219H416M96 267H416M96 315H416M112 108V345M160 108V345M208 108V345M256 108V345M304 108V345M352 108V345M400 108V345" fill="none" stroke="#b5a1e4" stroke-opacity=".075" stroke-width="1"/>
+ <path d="M64 84H448V145C321 112 218 171 64 219Z" fill="url(#sheen)"/>
+ <!-- Gauge with a broad readable arc -->
+ <path d="M167 269A105 105 0 1 1 345 269" fill="none" stroke="#050610" stroke-opacity=".6" stroke-width="26" stroke-linecap="round"/>
+ <path d="M167 265A105 105 0 1 1 345 265" fill="none" stroke="#47405a" stroke-width="20" stroke-linecap="round"/>
+ <path d="M167 265A105 105 0 1 1 357 242" fill="none" stroke="url(#spectrum)" stroke-width="20" stroke-linecap="round"/>
+ <path d="M165 258A101 101 0 0 1 252 113" fill="none" stroke="#d8ffff" stroke-opacity=".35" stroke-width="2" stroke-linecap="round"/>
+ <!-- Engraved dial indices -->
+ <g stroke="#c6bce0" stroke-opacity=".6" stroke-width="3" stroke-linecap="round">
+  <path d="m183 243 8-3m-17-32 9 1m0-35 8 4m14-31 6 7m27-24 2 9m32-9-2 9m31 7-5 8m25 18-8 4m15 28-9 1"/>
+ </g>
+ <!-- Precision needle: a single strong shape -->
+ <path d="m245 222 77-62-56 79-16 8Z" fill="#050813" opacity=".55" transform="translate(2 5)"/>
+ <path d="m245 219 77-62-56 79-16 8Z" fill="url(#needle)"/>
+ <path d="m256 230 66-73-77 62Z" fill="#fff" opacity=".8"/>
+ <circle cx="256" cy="230" r="18" fill="#0c0c17"/>
+ <circle cx="256" cy="228" r="14" fill="url(#metal)" stroke="#d7d6ee" stroke-width="1"/>
+ <circle cx="256" cy="228" r="6" fill="#322d49"/>
+ <!-- Activity trace -->
+ <path d="M91 315h44l16-14 20 36 28-67 25 45h39l18-21 21 34 21-18h98" fill="none" stroke="#030712" stroke-width="12" stroke-linejoin="round" stroke-linecap="round" opacity=".4"/>
+ <path d="M91 313h44l16-14 20 36 28-67 25 45h39l18-21 21 34 21-18h98" fill="none" stroke="url(#trace)" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
+</g>
+<!-- Spaced medallion inset into the lower bezel -->
+<circle cx="256" cy="384" r="13" fill="#282535" stroke="#e1dfed" stroke-width="1"/>
+<path d="M262 375c-10-2-16 4-11 9 2 2 7 3 8 6 1 4-5 6-10 5 11 3 16-4 11-9-2-2-7-3-8-6-1-3 4-5 10-5Z" fill="url(#metal)" transform="translate(0 -1)"/>
+<path d="M79 64h311" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width="1.2" stroke-linecap="round"/>
 </svg>
