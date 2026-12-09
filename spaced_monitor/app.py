@@ -924,6 +924,9 @@ def _display_problem() -> str:
             "from the session that owns the screen.")
 
 
+APP_ID = "org.spacedlinux.Monitor"
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point: run the real application."""
     args = argv if argv is not None else sys.argv[1:]
@@ -936,9 +939,15 @@ def main(argv: list[str] | None = None) -> int:
     # With neither variable set there is no display to reach, even if GTK was
     # already initialised earlier in this process.
     no_env = not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY")
+    # The window class and icon must match org.spacedlinux.Monitor.desktop
+    # (StartupWMClass): otherwise docks show a second, icon-less "?" entry instead
+    # of lighting up the Spaced Monitor launcher (rhY's Cairo-Dock, 2026-12-09).
+    GLib.set_prgname(APP_ID)
+    Gdk.set_program_class(APP_ID)
     if no_env or not Gtk.init_check()[0]:
         print(f"spaced-monitor: {_display_problem()}", file=sys.stderr)
         return 1
+    Gtk.Window.set_default_icon_name(APP_ID)
     sampler_obj = Sampler()
     app = MonitorApp(sampler=sampler_obj.sample)
     return app.run(["spaced-monitor", *args])
