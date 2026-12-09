@@ -67,7 +67,14 @@ def device_rows(snap):
             except OSError:
                 name = "Exited or inaccessible process"
             process_rows.append((f"{name} · PID {pid}", f"{used / 1024**2:,.1f} MiB"))
-        if g.shared:
+        if g.shared and g.mem_used is not None:
+            memory_rows = [
+                ("Shared memory used / total", fmt.pair_shared(g.mem_used, g.mem_total)),
+                ("Shared memory available", fmt.bytes_gb(max(0, g.mem_total - g.mem_used))
+                 if g.mem_total is not None and g.mem_used is not None else "Unavailable"),
+            ]
+            memory_summary = fmt.pair_shared(g.mem_used, g.mem_total)
+        elif g.shared:
             memory_rows = [
                 ("Shared memory (system RAM)", fmt.bytes_gb(g.mem_total)),
                 ("Shared memory usage", "Not reported by the iGPU driver without root"),
@@ -132,7 +139,7 @@ def device_metrics(snap, key):
     for g in gpu_devices(snap):
         if key == "vram:" + g.device_id:
             total = g.mem_total / 1024**3 if g.mem_total else None
-            if g.shared:
+            if g.shared and g.mem_used is None:
                 return [("Shared memory", total, "GiB", total)]
             return [("Used", g.mem_used / 1024**3 if g.mem_used is not None else None, "GiB", total),
                     ("Available", max(0, g.mem_total - g.mem_used) / 1024**3
@@ -142,11 +149,12 @@ def device_metrics(snap, key):
                        ("Board power", g.power_w, "W", None)]
             if g.freq_mhz is not None:
                 metrics.append(("Frequency", g.freq_mhz, "MHz", g.freq_max_mhz))
-            if g.shared:
+            if g.shared and g.mem_used is None:
                 metrics.append(("Shared memory", g.mem_total / 1024**3 if g.mem_total else None,
                                 "GiB", g.mem_total / 1024**3 if g.mem_total else None))
             else:
-                metrics.append(("VRAM used", g.mem_used / 1024**3 if g.mem_used is not None else None,
+                metrics.append(("Shared memory used" if g.shared else "VRAM used",
+                                g.mem_used / 1024**3 if g.mem_used is not None else None,
                                 "GiB", g.mem_total / 1024**3 if g.mem_total else None))
             return metrics
     if key == "storage":

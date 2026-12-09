@@ -90,6 +90,9 @@ class GpuInfo:
     mem_total holds the aperture / RAM share and mem_used stays None because the
     iGPU driver reports no per-process usage without root), and a temp_label
     when the only temperature is the CPU package (the iGPU has no own sensor).
+    A built-in AMD card is shared too: mem_used / mem_total then cover the
+    reserved VRAM slice plus the GTT system-RAM pool it borrows, with real
+    usage figures (unlike the i915 path).
     """
     name: Optional[str]
     percent: Optional[float]
@@ -476,7 +479,63 @@ def _parse_nvidia_extra(out: str) -> Optional[GpuExtra]:
     return GpuExtra(driver=_text(parts[0]), link_gen=_text(parts[1]), link_width=_text(parts[2]))
 
 
-def amd_gpu(root: str = "/sys/class/drm") -> Optional[GpuInfo]:
+PCI_ADDR = re.compile(r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]")
+
+
+_INTEGRATED: dict = {}
+
+
+def _amd_integrated(dev: str, run: Optional[Callable] = None) -> bool:
+    """Cached per device: hardware cannot change from built-in to add-in while
+    Monitor runs, and the samplers call this every refresh (no lspci per tick)."""
+    key = (os.path.realpath(dev), run is not None)
+    if key not in _INTEGRATED:
+        _INTEGRATED[key] = _amd_integrated_uncached(dev, run)
+    return _INTEGRATED[key]
+
+
+def _amd_integrated_uncached(dev: str, run: Optional[Callable] = None) -> bool:
+    """True when an AMD card is the CPU's built-in graphics (GPU Manager's rule).
+
+    A device on the root PCI bus that is not a 3D-controller-only card sits on
+    the CPU/board itself. A Ryzen's built-in Radeon sits behind AMD's "Internal
+    GPP Bridge" on a bus of its own; sysfs carries no names, so the parent
+    bridge's lspci description decides (lspci needs no root).
+    """
+    real = os.path.realpath(dev)
+    parts = os.path.basename(real).split(":")
+    if len(parts) == 3 and parts[1] == "00":
+        return not (_read_first(os.path.join(real, "class")) or "").startswith("0x0302")
+    parent = os.path.basename(os.path.dirname(real))
+    if run is not None and PCI_ADDR.fullmatch(parent):
+        try:
+            out = run(["lspci", "-Dnn", "-s", parent])
+        except (OSError, subprocess.TimeoutExpired):
+            out = ""
+        return "Internal GPP Bridge" in (out or "")
+    return False
+
+
+def _amd_shared_memory(dev: str, run: Optional[Callable] = None):
+    """(mem_used, mem_total, shared) for one card's sysfs device directory.
+
+    Built-in AMD graphics reserve a small VRAM slice and borrow system RAM
+    through the GTT pool; rhY wants that use shown too, so those cards add
+    vram + gtt and are marked shared. Every other card keeps its VRAM-only
+    figures; the i915 reader sets its own shared pool later.
+    """
+    used = _as_int(_read_num(os.path.join(dev, "mem_info_vram_used")))
+    total = _as_int(_read_num(os.path.join(dev, "mem_info_vram_total")))
+    if _read_first(os.path.join(dev, "vendor")) != "0x1002" or not _amd_integrated(dev, run):
+        return used, total, False
+    gtt_used = _as_int(_read_num(os.path.join(dev, "mem_info_gtt_used")))
+    gtt_total = _as_int(_read_num(os.path.join(dev, "mem_info_gtt_total")))
+    if total is None and gtt_total is None:
+        return None, None, True
+    return (used or 0) + (gtt_used or 0), (total or 0) + (gtt_total or 0), True
+
+
+def amd_gpu(root: str = "/sys/class/drm", run: Optional[Callable] = None) -> Optional[GpuInfo]:
     """Collect the first AMD card that exposes gpu_busy_percent."""
     for card in sorted(glob.glob(os.path.join(root, "card*"))):
         dev = os.path.join(card, "device")
@@ -493,15 +552,15 @@ def amd_gpu(root: str = "/sys/class/drm") -> Optional[GpuInfo]:
                 power = _read_num(os.path.join(hwmon, "power1_input"))
             if power is not None:
                 power_w = power / 1e6
-        used = _read_num(os.path.join(dev, "mem_info_vram_used"))
-        total = _read_num(os.path.join(dev, "mem_info_vram_total"))
+        used, total, shared = _amd_shared_memory(dev, run)
         return GpuInfo(
             name=os.path.basename(card),
             percent=busy,
             temp_c=temp_c,
             power_w=power_w,
-            mem_used=_as_int(used),
-            mem_total=_as_int(total),
+            mem_used=used,
+            mem_total=total,
+            shared=shared,
         )
     return None
 
@@ -516,7 +575,7 @@ def gpu(run: Callable = None, drm_root: str = "/sys/class/drm") -> Optional[GpuI
     info = nvidia_gpu(run=run)
     if info:
         return info
-    return amd_gpu(root=drm_root)
+    return amd_gpu(root=drm_root, run=run or _default_run)
 
 
 PCI_IDS_PATHS = ("/usr/share/misc/pci.ids", "/usr/share/hwdata/pci.ids")
@@ -638,10 +697,10 @@ def all_gpus(run: Callable = None, drm_root: str = "/sys/class/drm",
                 temp = raw_temp / 1000
             if raw_power is not None:
                 power = raw_power / 1e6
+        mem_used, mem_total, shared = _amd_shared_memory(dev, run or _default_run)
         card_gpu = GpuInfo(name, _read_num(os.path.join(dev, "gpu_busy_percent")),
-                           temp, power, _as_int(_read_num(os.path.join(dev, "mem_info_vram_used"))),
-                           _as_int(_read_num(os.path.join(dev, "mem_info_vram_total"))),
-                           identity, driver)
+                           temp, power, mem_used, mem_total,
+                           identity, driver, shared=shared)
         if intel is not None and intel.is_intel(vendor):
             intel.augment(card, card_gpu)
         devices.append(card_gpu)

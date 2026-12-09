@@ -284,7 +284,7 @@ class GpuMemoryCard(_MemoryLikeCard):
     def update(self, snapshot) -> None:
         """Refresh from a Snapshot."""
         gpu = snapshot.gpu
-        if gpu and gpu.shared:
+        if gpu and gpu.shared and gpu.mem_used is None:
             self._title_lbl.set_text("Shared memory" + (f" · {gpu.name}" if gpu.name else ""))
             self._gauge.set_percent(None)
             self._big_lbl.set_text(fmt.bytes_gb(gpu.mem_total))
@@ -294,13 +294,17 @@ class GpuMemoryCard(_MemoryLikeCard):
                 "usage is not reported without root")
             self.queue_fit()
             return
-        self._title_lbl.set_text("VRAM" + (f" · {gpu.name}" if gpu else ""))
+        if gpu and gpu.shared:
+            self._title_lbl.set_text("Shared" + (f" · {gpu.name}" if gpu.name else ""))
+        else:
+            self._title_lbl.set_text("VRAM" + (f" · {gpu.name}" if gpu else ""))
         if gpu and gpu.mem_total and gpu.mem_used is not None:
             used = gpu.mem_used
             total = gpu.mem_total
             pct = (used / total * 100) if total else 0
             self._gauge.set_percent(pct)
-            self._big_lbl.set_text(fmt.pair_gb(used, total))
+            self._big_lbl.set_text(
+                fmt.pair_shared(used, total) if gpu.shared else fmt.pair_gb(used, total))
             segs = [
                 (used / total, self._pal.gpu_memory_start),
                 ((total - used) / total, self._pal.cpu_end),
@@ -378,7 +382,9 @@ class TemperatureCard(Gtk.Box):
             self._graph.expand_range(min(vals), max(vals))
         self._cpu_val, self._gpu_val = cpu, gpu
         self._gpu_name = snapshot.gpu.name if snapshot.gpu and snapshot.gpu.name else "GPU"
-        self._gpu_tag = "GPU (CPU package)" if snapshot.gpu and getattr(snapshot.gpu, "shared", False) else "GPU"
+        self._gpu_tag = ("GPU (CPU package)"
+                         if snapshot.gpu and getattr(snapshot.gpu, "temp_label", "") == "(CPU package)"
+                         else "GPU")
         self._gpu_lbl.set_tooltip_text(self._gpu_name)
         self._render_legend()
 

@@ -5,3 +5,4 @@ Working notes, decisions and standing orders for this project, kept by Claude Co
 - [spaced-monitor-issue385](spaced-monitor-issue385.md): Standing order 2026-10-31: after the Strata vs Avalon A/B test, the winning engine builds Spaced Monitor (crhy/spaced#385)
 - [strata-vs-avalon-ab](strata-vs-avalon-ab.md): Strata vs Avalon A/B = both engines build Spaced Monitor from the same 9 tasks; setup, files and how to resume (2026-10-31)
 - [0.1.9](0.1.9.md): About/version, consistent double-click focus and compact Hardware cards
+- [amd-igpu-shared-memory](amd-igpu-shared-memory.md): Built-in AMD GPUs show VRAM + borrowed GTT as "Shared" memory, MB under 1 GB of use (rhY 2026-12-09)
