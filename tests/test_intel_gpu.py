@@ -80,7 +80,8 @@ class TestGen9(Fixtures):
         self.assertEqual(len(first), 1)
         gpu = first[0]
         self.assertTrue(gpu.shared)
-        self.assertIn("Intel GPU", gpu.name)
+        # No PCI device id file here: the id is unknown, so the name is plain.
+        self.assertEqual(gpu.name, "Intel graphics")
         self.assertEqual(gpu.percent, 0.0)
         self.assertEqual(gpu.freq_mhz, 350.0)
         self.assertEqual(gpu.freq_max_mhz, 1100.0)
@@ -108,6 +109,55 @@ class TestGen9(Fixtures):
         self.assertIsNone(gpu.freq_max_mhz)
         self.assertIsNone(gpu.power_w)
         self.assertEqual(gpu.mem_total, self.RAM)
+
+
+@patch("spaced_monitor.nvml.device_count", return_value=0)
+class TestIntelName(Fixtures):
+    """crhy/spaced#438 follow-up: the iGPU card is named, never "(device)".
+
+    The model comes from the PCI device id sysfs exposes, looked up in a
+    pci.ids file (fake here, the system database on a real PC); a subsystem
+    line of another vendor never leaks into the 8086 block.
+    """
+
+    IDS = ("# fake pci.ids\n"
+           "03  VGA compatible controller\n"
+           "\t00  VGA compatible controller\n"
+           "8086  Intel Corporation\n"
+           "\t0102  1D Integrated Graphics Controller\n"
+           "\t\t8086 2007  Some laptop\n"
+           "\t3e92  CoffeeLake-S GT2 [UHD Graphics 630]\n"
+           "\t\t1028 0869  Vostro 3470\n"
+           "80ee  Trident\n"
+           "\t3e92  a same id under a DIFFERENT vendor\n")
+
+    def _named(self, root, device_id):
+        card, device = self.intel_card(root, "card0")
+        write(str(device / "device"), device_id + "\n")
+        ids = Path(root) / "pci.ids"
+        write(str(ids), self.IDS)
+        intel = IntelGpu(drm_root=root, power_root="no-such-powercap",
+                         clock=FakeClock(0.0), mem_total=self.RAM)
+        return all_gpus(lambda *a, **k: "", root, intel=intel, pci_ids=str(ids))[0]
+
+    def test_gen9_named_from_pci_ids(self, _count):
+        """rhY's UHD 630: Gen9 id 0x3e92 reads as the model, short like NVIDIA's."""
+        gpu = self._named(self.drm(), "0x3e92")
+        self.assertEqual(gpu.name, "Intel UHD Graphics 630")
+
+    def test_unknown_id_falls_back_plain(self, _count):
+        gpu = self._named(self.drm(), "0x1234")     # absent from the fake ids
+        self.assertEqual(gpu.name, "Intel graphics")
+
+    def test_missing_pci_ids_file_falls_back(self, _count):
+        root = self.drm()
+        card, device = self.intel_card(root, "card0")
+        write(str(device / "device"), "0x3e92\n")
+        intel = IntelGpu(drm_root=root, power_root="no-such-powercap",
+                         clock=FakeClock(0.0), mem_total=self.RAM)
+        gpu = all_gpus(lambda *a, **k: "", root, intel=intel,
+                       pci_ids=str(Path(root) / "no-such-pci.ids"))[0]
+        self.assertEqual(gpu.name, "Intel graphics")
 
 
 @patch("spaced_monitor.nvml.device_count", return_value=0)
@@ -209,7 +259,7 @@ class TestCardLook(unittest.TestCase):
 
     def _snap(self):
         gpu = GpuInfo(
-            name="Intel GPU (0000:00:02.0)", percent=60.0, temp_c=52.0,
+            name="Intel UHD Graphics 630", percent=60.0, temp_c=52.0,
             power_w=9.9, mem_used=None, mem_total=self.RAM,
             device_id="/sys/.../0000:00:02.0", driver="i915",
             freq_mhz=350.0, freq_max_mhz=1100.0, shared=True,

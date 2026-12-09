@@ -57,6 +57,12 @@ def build_gpu():
     device.mkdir(parents=True, exist_ok=True)
     os.symlink(device, Path(drm) / "card0" / "device")
     _write(str(device / "vendor"), "0x8086\n")
+    _write(str(device / "device"), "0x3e92\n")
+    # pci.ids stand-in (the real reader also tries /usr/share/misc/pci.ids):
+    # the screenshot is named the same way on any build host.
+    ids = Path(drm) / "pci.ids"
+    _write(str(ids), "8086  Intel Corporation\n"
+                     "\t3e92  CoffeeLake-S GT2 [UHD Graphics 630]\n")
     # Older i915 sysfs layout: render-idle residency and clocks under cardN.
     _write(str(Path(drm) / "card0" / "power" / "rc6_residency_ms"), "1000\n")
     _write(str(Path(drm) / "card0" / "gt_cur_freq_mhz"), "350\n")
@@ -68,12 +74,12 @@ def build_gpu():
 
     clock = Clock(0.0)
     intel = IntelGpu(drm_root=drm, power_root=power, clock=clock, mem_total=16 * 1024**3)
-    all_gpus(lambda *a, **k: "", drm, intel=intel)          # prime the deltas
+    all_gpus(lambda *a, **k: "", drm, intel=intel, pci_ids=str(ids))  # prime the deltas
     _write(str(Path(drm) / "card0" / "power" / "rc6_residency_ms"), "5000\n")
     _write(str(Path(power) / "intel-rapl:0:1" / "energy_uj"), "3000000\n")
     clock.t = 10.0                                          # 40% idle -> 60% busy
     _write(str(Path(power) / "intel-rapl:0:1" / "energy_uj"), "100000000\n")
-    gpu = all_gpus(lambda *a, **k: "", drm, intel=intel)[0]
+    gpu = all_gpus(lambda *a, **k: "", drm, intel=intel, pci_ids=str(ids))[0]
     return gpu
 
 

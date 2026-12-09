@@ -289,7 +289,9 @@ class GpuMemoryCard(_MemoryLikeCard):
             self._gauge.set_percent(None)
             self._big_lbl.set_text(fmt.bytes_gb(gpu.mem_total))
             self._bar.set_segments([(1.0, self._pal.gpu_memory_start)])
-            self._legend.set_text("Shared with system RAM; usage is not reported without root")
+            self._legend.set_text(
+                f"Shared with system RAM ({fmt.bytes_gb(gpu.mem_total)} total); "
+                "usage is not reported without root")
             self.queue_fit()
             return
         self._title_lbl.set_text("VRAM" + (f" · {gpu.name}" if gpu else ""))

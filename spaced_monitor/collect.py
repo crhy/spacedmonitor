@@ -519,8 +519,51 @@ def gpu(run: Callable = None, drm_root: str = "/sys/class/drm") -> Optional[GpuI
     return amd_gpu(root=drm_root)
 
 
+PCI_IDS_PATHS = ("/usr/share/misc/pci.ids", "/usr/share/hwdata/pci.ids")
+
+
+def intel_gpu_name(dev_dir: str, ids_paths: tuple = PCI_IDS_PATHS) -> Optional[str]:
+    """Name an Intel card from its PCI ids database entry, or None.
+
+    sysfs exposes the card's PCI device id (e.g. "0x3e92") in *dev_dir*/device;
+    pci.ids maps vendor 8086's device ids to model names. The modern display
+    name inside the brackets wins ("CoffeeLake-S GT2 [UHD Graphics 630]" ->
+    "Intel UHD Graphics 630"), the way NVIDIA/AMD names are kept short. No
+    lspci subprocess, no new dependency: *ids_paths* is tried in order.
+    """
+    raw = _read_first(os.path.join(dev_dir, "device"))
+    wanted = (raw or "").lower().removeprefix("0x")
+    if not re.fullmatch(r"[0-9a-f]{4}", wanted):
+        return None
+    for path in ids_paths:
+        try:
+            fh = open(path, encoding="ascii", errors="replace")
+        except OSError:
+            continue
+        with fh:
+            inside, depth = False, 0
+            for line in fh:
+                if line.startswith("#"):
+                    continue
+                m = re.match(r"^(\t*)([0-9a-f]{4})  (\S.*)$", line.rstrip("\n"))
+                if not m:
+                    continue
+                tabs, ident, label = m.group(1), m.group(2), m.group(3)
+                if not inside:
+                    if ident == "8086":
+                        inside, depth = True, len(tabs)
+                elif len(tabs) <= depth and ident != "8086":
+                    break                   # next vendor: the 8086 block is over
+                elif len(tabs) == depth + 1 and ident == wanted:
+                    bracket = re.search(r"\[([^]]+)\]", label)
+                    model = (bracket.group(1) if bracket else label).strip()
+                    model = re.sub(r"^Intel(\s+Corporation)?\s+", "", model).strip()
+                    return f"Intel {model}" if model else None
+    return None
+
+
 def all_gpus(run: Callable = None, drm_root: str = "/sys/class/drm",
-             intel: "IntelGpu" = None) -> list[GpuInfo]:
+             intel: "IntelGpu" = None, pci_ids: Optional[str] = None) -> list[GpuInfo]:
     """All NVIDIA and DRM devices, without conflating identical model names.
 
     NVML is preferred; its fallback is one batched, bounded command. DRM
@@ -528,7 +571,9 @@ def all_gpus(run: Callable = None, drm_root: str = "/sys/class/drm",
     Only already exposed read-only sysfs attributes are accessed. When *intel*
     is given, Intel integrated (i915) cards additionally get busy %, frequency,
     shared memory and power from sysfs; it keeps busy/power deltas between
-    samples, so pass one instance for the whole session.
+    samples, so pass one instance for the whole session. Intel cards without a
+    sysfs product_name are named from the PCI ids database (*pci_ids* overrides
+    the system files); an id missing there reads plainly as "Intel graphics".
     """
     from spaced_monitor import nvml
     devices = []
@@ -580,6 +625,8 @@ def all_gpus(run: Callable = None, drm_root: str = "/sys/class/drm",
         driver_path = os.path.join(dev, "driver")
         driver = os.path.basename(os.path.realpath(driver_path)) if os.path.exists(driver_path) else None
         name = _read_first(os.path.join(dev, "product_name"))
+        if not name and vendor == "0x8086":
+            name = intel_gpu_name(dev, (pci_ids,) if pci_ids else PCI_IDS_PATHS) or "Intel graphics"
         if not name:
             vendor_name = {"0x1002": "AMD", "0x8086": "Intel", "0x10de": "NVIDIA"}.get(vendor, vendor)
             name = f"{vendor_name} GPU ({os.path.basename(identity)})"
