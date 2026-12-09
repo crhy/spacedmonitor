@@ -34,6 +34,19 @@ def pair_gb(used: Optional[int], total: Optional[int]) -> str:
     return f"{u:.1f} / {ts} GB"
 
 
+def pair_shared(used: Optional[int], total: Optional[int]) -> str:
+    """Format 'used / total' for shared memory; under 1 GB of use reads in MB.
+
+    A built-in GPU borrowing system RAM stays visibly active the way GPU
+    Manager shows it ("38 MB / 47 GB"); at a gigabyte or more it reads in GB.
+    """
+    if used is None or total is None:
+        return EMDASH
+    if used < 1024**3:
+        return f"{used // (1024**2)} MB / {total / (1024**3):.0f} GB"
+    return pair_gb(used, total)
+
+
 def rate(bps: Optional[float]) -> str:
     """Format a bytes-per-second rate with an appropriate unit."""
     if bps is None:

@@ -4,7 +4,7 @@
 import unittest
 
 from spaced_monitor.format import (
-    EMDASH, bytes_gb, pair_gb, rate, fahrenheit, temp, ghz, watts, rpm,
+    EMDASH, bytes_gb, pair_gb, pair_shared, rate, fahrenheit, temp, ghz, watts, rpm,
     duration, percent,
 )
 
@@ -42,6 +42,18 @@ class TestPairGb(unittest.TestCase):
 
     def test_zero(self):
         self.assertEqual(pair_gb(0, 16 * 1024**3), "0.0 / 16 GB")
+
+
+class TestPairShared(unittest.TestCase):
+    def test_under_one_gb_reads_in_mb(self):
+        self.assertEqual(pair_shared(38 * 1024**2, 48269 * 1024**2), "38 MB / 47 GB")
+
+    def test_a_gigabyte_or_more_reads_in_gb(self):
+        self.assertEqual(pair_shared(2 * 1024**3, 16 * 1024**3), "2.0 / 16 GB")
+
+    def test_none_values(self):
+        self.assertEqual(pair_shared(None, 1024**3), EMDASH)
+        self.assertEqual(pair_shared(1, None), EMDASH)
 
 
 class TestRate(unittest.TestCase):
