@@ -11,8 +11,11 @@ if [ -z "$version" ]; then
 fi
 
 pkg="spaced-monitor"
-stage="build/deb/${pkg}_${version}_all"
-deb="build/${pkg}_${version}_all.deb"
+# SPACED_MONITOR_BUILD_ROOT lets a test build into a private tree so parallel
+# suites never race on the shared build/ deb and staging directory.
+build_root="${SPACED_MONITOR_BUILD_ROOT:-build}"
+stage="$build_root/deb/${pkg}_${version}_all"
+deb="$build_root/${pkg}_${version}_all.deb"
 
 rm -rf "$stage" "$deb"
 mkdir -p "$stage/DEBIAN"

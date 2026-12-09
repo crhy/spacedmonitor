@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Packaging: build the .deb and check its contents, metadata and launcher."""
+import os
+import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -15,11 +18,20 @@ class Packaging(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.version = spaced_monitor.__version__
-        cls.deb = ROOT / "build" / f"spaced-monitor_{cls.version}_all.deb"
-        cls.stage = ROOT / "build" / "deb" / f"spaced-monitor_{cls.version}_all"
+        # A private build root per process: parallel suites must not race on
+        # the shared build/ deb and staging tree (build-deb.sh honours
+        # SPACED_MONITOR_BUILD_ROOT).
+        cls.root = tempfile.mkdtemp(prefix="pkg-", dir=ROOT / "build")
+        cls.deb = Path(cls.root) / f"spaced-monitor_{cls.version}_all.deb"
+        cls.stage = Path(cls.root) / "deb" / f"spaced-monitor_{cls.version}_all"
+        env = dict(os.environ, SPACED_MONITOR_BUILD_ROOT=cls.root)
         subprocess.run(["bash", "scripts/build-deb.sh"], cwd=str(ROOT),
-                       timeout=120, check=True,
+                       timeout=120, check=True, env=env,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.root, ignore_errors=True)
 
     def _dpkg(self, *args):
         return subprocess.run(["dpkg-deb", *args], cwd=str(ROOT), timeout=60,
