@@ -621,6 +621,50 @@ def intel_gpu_name(dev_dir: str, ids_paths: tuple = PCI_IDS_PATHS) -> Optional[s
     return None
 
 
+_GPU_NAME: dict = {}
+
+
+def _friendly_pci_name(description: str) -> Optional[str]:
+    """GPU Manager's rule on an lspci -Dnn line: drop the class prefix, the
+    [vvvv:dddd] ids and (rev ..); take the last [bracket] that is not
+    "AMD/ATI"/"AMD" and prefix the AMD family unless the name already starts
+    with it. "0000:10:00.0 VGA compatible controller [0300]: Advanced Micro
+    Devices, Inc. [AMD/ATI] Raphael [Radeon 610M] [1002:164e] (rev cb)" ->
+    "AMD Radeon 610M"; None when the line carries no name at all."""
+    text = description.split(": ", 1)[-1]
+    text = re.sub(r"\s*\(rev [^)]*\)", "", text)
+    text = re.sub(r"\s*\[[0-9a-fA-F]{4}:[0-9a-fA-F]{4}\]", "", text).strip()
+    brackets = [b for b in re.findall(r"\[([^\]]+)\]", text) if b not in ("AMD/ATI", "AMD")]
+    if brackets:
+        name = brackets[-1].strip()
+        return name if name.lower().startswith("amd") else f"AMD {name}"
+    return text or None
+
+
+def _amd_gpu_name(dev: str, run: Callable) -> Optional[str]:
+    """Cached per device: Monitor refreshes constantly, so lspci runs once."""
+    key = os.path.realpath(dev)
+    if key not in _GPU_NAME:
+        _GPU_NAME[key] = _amd_gpu_name_uncached(dev, run)
+    return _GPU_NAME[key]
+
+
+def _amd_gpu_name_uncached(dev: str, run: Callable) -> Optional[str]:
+    """Name an AMD card from its own lspci description, or None when lspci is
+    missing or says nothing (the caller keeps the plain fallback then)."""
+    addr = os.path.basename(os.path.realpath(dev))
+    if not PCI_ADDR.fullmatch(addr):
+        return None
+    try:
+        out = run(["lspci", "-Dnn", "-s", addr])
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    for line in (out or "").splitlines():
+        if line.strip():
+            return _friendly_pci_name(line)
+    return None
+
+
 def all_gpus(run: Callable = None, drm_root: str = "/sys/class/drm",
              intel: "IntelGpu" = None, pci_ids: Optional[str] = None) -> list[GpuInfo]:
     """All NVIDIA and DRM devices, without conflating identical model names.
@@ -633,6 +677,8 @@ def all_gpus(run: Callable = None, drm_root: str = "/sys/class/drm",
     samples, so pass one instance for the whole session. Intel cards without a
     sysfs product_name are named from the PCI ids database (*pci_ids* overrides
     the system files); an id missing there reads plainly as "Intel graphics".
+    AMD cards are named from their lspci description (GPU Manager's rule,
+    cached per device); one without any name reads plainly as before.
     """
     from spaced_monitor import nvml
     devices = []
@@ -686,6 +732,8 @@ def all_gpus(run: Callable = None, drm_root: str = "/sys/class/drm",
         name = _read_first(os.path.join(dev, "product_name"))
         if not name and vendor == "0x8086":
             name = intel_gpu_name(dev, (pci_ids,) if pci_ids else PCI_IDS_PATHS) or "Intel graphics"
+        if not name and vendor == "0x1002":
+            name = _amd_gpu_name(dev, run or _default_run)
         if not name:
             vendor_name = {"0x1002": "AMD", "0x8086": "Intel", "0x10de": "NVIDIA"}.get(vendor, vendor)
             name = f"{vendor_name} GPU ({os.path.basename(identity)})"
