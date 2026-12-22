@@ -311,7 +311,11 @@ class GpuMemoryCard(_MemoryLikeCard):
             ]
             self._bar.set_segments(segs)
             avail = fmt.bytes_gb(total - used)
-            self._legend.set_text(f"Available {avail}")
+            if getattr(gpu, "per_user", False):
+                self._legend.set_text(
+                    f"Used by your apps {fmt.bytes_gb(used)} · Available {avail}")
+            else:
+                self._legend.set_text(f"Available {avail}")
         else:
             self._gauge.set_percent(None)
             self._big_lbl.set_text(fmt.EMDASH)
@@ -335,7 +339,7 @@ class TemperatureCard(Gtk.Box):
         self._graph = LineGraph([pal.cpu_temp, pal.gpu_temp], 86, 194,
                                 pal=pal, unit="°F", seconds=300, compact=True)
         self._title_lbl = _title("Temperature · last 5 minutes")
-        self._graph.set_size_request(120, 60)
+        self._graph.set_size_request(120, 55)
         self._cpu_lbl = _muted("")
         self._gpu_lbl = _muted("")
         self._cpu_val: float | None = None

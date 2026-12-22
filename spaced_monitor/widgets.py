@@ -516,7 +516,7 @@ class Sparkline(Gtk.DrawingArea):
         self._pal = pal or DARK
         self._points = max(1, int(points))
         self._series = [[c, []] for c in colors]
-        self.set_size_request(120, 30)
+        self.set_size_request(120, 25)
         self.connect("draw", self._on_draw)
 
     def push(self, *values) -> None:

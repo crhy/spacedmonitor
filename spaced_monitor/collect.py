@@ -85,14 +85,16 @@ class GpuExtra:
 class GpuInfo:
     """GPU model, utilisation, temperature, power and memory (bytes).
 
-    The Intel integrated (i915) reader adds: a clock reading (freq_mhz,
+    The Intel integrated (i915/xe) reader adds: a clock reading (freq_mhz,
     freq_max_mhz, MHz), a shared pool instead of discrete VRAM (shared=True,
-    mem_total holds the aperture / RAM share and mem_used stays None because the
-    iGPU driver reports no per-process usage without root), and a temp_label
-    when the only temperature is the CPU package (the iGPU has no own sensor).
+    mem_total holds the aperture / RAM share), and a temp_label when the only
+    temperature is the CPU package (the iGPU has no own sensor). mem_used for
+    an iGPU is the resident memory of the current user's own DRM fds (per_user
+    True): the kernel exposes each client's usage through fdinfo without root,
+    so the figure covers the desktop's GPU use, not other users' processes.
     A built-in AMD card is shared too: mem_used / mem_total then cover the
-    reserved VRAM slice plus the GTT system-RAM pool it borrows, with real
-    usage figures (unlike the i915 path).
+    reserved VRAM slice plus the GTT system-RAM pool it borrows, for the whole
+    card (the i915 path counts only the current user's clients).
     """
     name: Optional[str]
     percent: Optional[float]
@@ -108,6 +110,7 @@ class GpuInfo:
     freq_max_mhz: Optional[float] = None
     shared: bool = False
     temp_label: str = ""
+    per_user: bool = False
 
 
 @dataclass
@@ -844,21 +847,25 @@ def _first_readable(paths: list) -> Optional[str]:
 
 
 class IntelGpu:
-    """Read an Intel integrated GPU (i915) from sysfs as a normal user.
+    """Read an Intel integrated GPU (i915/xe) from sysfs and fdinfo as a user.
 
     Discrete cards (AMD/NVIDIA) report busy, temperature and VRAM through a
     handful of hwmon/sysfs files; the iGPU exposes none of them. These are the
     readings a non-root Spaced Monitor can reach:
 
-    * busy % from the rc6 (render-idle) residency counter: the GPU is busy for
-      the fraction of wall-clock time it did not spend in rc6, so
-      busy = 1 - delta(rc6_ms) / delta(now_ms). Newer kernels keep the counter
-      under ``cardN/gt/gt0/``; older ones under ``cardN/power/``.
+    * busy % from the per-client DRM fdinfo engine counters when the kernel
+      exposes them (``drm-engine-*`` busy ns in /proc/*/fdinfo, readable for
+      the user's own processes): busy = delta(engine ns) / wall clock. The rc6
+      (render-idle) residency counter is the fallback: busy = 1 -
+      delta(rc6_ms) / delta(now_ms). Newer kernels keep the counter under
+      ``cardN/gt/gt0/``; older ones under ``cardN/power/``.
     * clock frequency from ``gt_act_freq_mhz`` (actual) or ``gt_cur_freq_mhz``
       (requested), with ``gt_max_freq_mhz`` for the scale.
     * memory: the iGPU shares system RAM, so the pool shown is the i915
       aperture when a readable one exists, otherwise the RAM share (MemTotal).
-      Per-process usage is never reported without root, so it stays None.
+      Usage in use comes from the same fdinfo files: the ``drm-resident-*``
+      bytes of the current user's own DRM fds (the desktop's GPU use), summed
+      per card; without fdinfo counters it stays None.
     * power from the RAPL "uncore"/"gpu"/"gt" powercap domain when its energy
       counter is readable, otherwise hidden.
 
@@ -869,12 +876,15 @@ class IntelGpu:
     def __init__(self, drm_root: str = "/sys/class/drm",
                  power_root: str = "/sys/class/powercap",
                  clock: Callable[[], float] = time.monotonic,
-                 mem_total: Optional[int] = None) -> None:
+                 mem_total: Optional[int] = None,
+                 proc_root: str = "/proc") -> None:
         self._drm_root = drm_root
         self._power_root = power_root
         self._clock = clock
         self._mem_total = mem_total
+        self._proc_root = proc_root
         self._rc6_prev: dict = {}      # card -> (timestamp, rc6_ms)
+        self._engine_prev: dict = {}   # card -> (timestamp, busy ns)
         self._energy_prev: dict = {}   # power zone -> (timestamp, energy_uj)
 
     def is_intel(self, vendor: Optional[str]) -> bool:
@@ -884,12 +894,18 @@ class IntelGpu:
     def augment(self, card: str, gpu: GpuInfo) -> GpuInfo:
         """Fill in busy %, frequency, shared memory and power for *card*."""
         gpu.shared = True
-        rc6 = _first_readable([
-            os.path.join(card, "gt", "gt0", "rc6_residency_ms"),
-            os.path.join(card, "power", "rc6_residency_ms"),
-        ])
-        if rc6 is not None:
-            gpu.percent = self._busy(card, rc6)
+        resident, engines = self._fd_stats(card)
+        gpu.per_user = resident is not None
+        gpu.mem_used = int(resident) if resident is not None else None
+        if engines is not None:
+            gpu.percent = self._engine_busy(card, engines)
+        else:
+            rc6 = _first_readable([
+                os.path.join(card, "gt", "gt0", "rc6_residency_ms"),
+                os.path.join(card, "power", "rc6_residency_ms"),
+            ])
+            if rc6 is not None:
+                gpu.percent = self._busy(card, rc6)
         act = _first_readable([
             os.path.join(card, "gt", "gt0", "gt_act_freq_mhz"),
             os.path.join(card, "gt_act_freq_mhz"),
@@ -908,7 +924,6 @@ class IntelGpu:
         if max_path is not None:
             gpu.freq_max_mhz = _read_num(max_path)
         gpu.mem_total = self._shared_total()
-        gpu.mem_used = None
         zone = self._power_zone()
         if zone is not None:
             gpu.power_w = self._power(zone)
@@ -931,6 +946,88 @@ class IntelGpu:
         idle_ms = max(0.0, rc6 - prev_rc6)
         idle = min(1.0, idle_ms / elapsed_ms)
         return (1.0 - idle) * 100.0
+
+    def _fd_stats(self, card: str):
+        """(resident bytes, engine busy ns) from the current user's DRM fds.
+
+        The kernel exposes each DRM client's usage through its fdinfo: a
+        process that opened /dev/dri/cardN or a render node has readable
+        ``drm-engine-*`` busy counters (ns) and ``drm-resident-*`` /
+        ``drm-total-*`` memory counters (bytes) in /proc/<pid>/fdinfo/<fd>.
+        Only the current user's own processes are scanned (their fdinfo is
+        readable without root), so the figures cover the desktop's GPU use.
+        Either figure is None when no fd of this card exposes it.
+        """
+        card_name = os.path.basename(card)
+        try:
+            card_dev = os.path.realpath(os.path.join(card, "device"))
+        except OSError:
+            card_dev = None
+        resident: Optional[float] = None
+        engines: Optional[float] = None
+        try:
+            pids = os.listdir(self._proc_root)
+        except OSError:
+            return None, None
+        uid = os.geteuid()
+        for pid in pids:
+            pid_dir = os.path.join(self._proc_root, pid)
+            try:
+                if os.stat(pid_dir).st_uid != uid:
+                    continue
+                fds = os.listdir(os.path.join(pid_dir, "fd"))
+            except OSError:
+                continue
+            for fd in fds:
+                try:
+                    target = os.readlink(os.path.join(pid_dir, "fd", fd))
+                except OSError:
+                    continue
+                if not target.startswith("/dev/dri/"):
+                    continue
+                name = os.path.basename(target)
+                if name == card_name:
+                    pass
+                elif name.startswith("renderD"):
+                    # A render node belongs to a card when both point at the
+                    # same PCI device; match through the sysfs render dirs.
+                    try:
+                        rd_dev = os.path.realpath(os.path.join(self._drm_root, name, "device"))
+                    except OSError:
+                        continue
+                    if card_dev is None or rd_dev != card_dev:
+                        continue
+                else:
+                    continue
+                try:
+                    with open(os.path.join(pid_dir, "fdinfo", fd),
+                              encoding="ascii", errors="replace") as fh:
+                        text = fh.read()
+                except OSError:
+                    continue
+                for line in text.splitlines():
+                    key, _, value = line.partition(":")
+                    num = _num(value.strip())
+                    if num is None:
+                        continue
+                    if key.startswith("drm-engine-"):
+                        engines = (engines or 0.0) + num
+                    elif key.startswith("drm-resident-"):
+                        resident = (resident or 0.0) + num
+        return resident, engines
+
+    def _engine_busy(self, card: str, busy_ns: float) -> Optional[float]:
+        """Percent busy from the fdinfo engine-counter delta since last sample."""
+        now = self._clock()
+        prev = self._engine_prev.get(card)
+        self._engine_prev[card] = (now, busy_ns)
+        if prev is None:
+            return 0.0
+        prev_ts, prev_ns = prev
+        elapsed_s = now - prev_ts
+        if elapsed_s <= 0:
+            return 0.0
+        return min(100.0, (busy_ns - prev_ns) / 1e9 / elapsed_s * 100.0)
 
     def _power(self, zone: str) -> Optional[float]:
         """Watts from the powercap domain's energy delta, or None if unreadable."""

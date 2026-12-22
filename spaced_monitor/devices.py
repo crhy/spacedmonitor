@@ -68,8 +68,11 @@ def device_rows(snap):
                 name = "Exited or inaccessible process"
             process_rows.append((f"{name} · PID {pid}", f"{used / 1024**2:,.1f} MiB"))
         if g.shared and g.mem_used is not None:
+            used_label = ("Shared memory used by your apps / total"
+                          if getattr(g, "per_user", False)
+                          else "Shared memory used / total")
             memory_rows = [
-                ("Shared memory used / total", fmt.pair_shared(g.mem_used, g.mem_total)),
+                (used_label, fmt.pair_shared(g.mem_used, g.mem_total)),
                 ("Shared memory available", fmt.bytes_gb(max(0, g.mem_total - g.mem_used))
                  if g.mem_total is not None and g.mem_used is not None else "Unavailable"),
             ]

@@ -254,6 +254,110 @@ class TestMixedBus(Fixtures):
         self.assertEqual(gpu.percent, 25.0)
 
 
+@patch("spaced_monitor.nvml.device_count", return_value=0)
+class TestFdinfoClients(Fixtures):
+    """crhy/spaced#471: per-client DRM fdinfo gives usage and memory, no root.
+
+    The kernel exposes each DRM client's engine counters and resident memory
+    through /proc/<pid>/fdinfo; a normal user reads their own processes, so the
+    desktop's GPU use is visible without root, for i915 and xe alike.
+    """
+
+    def _proc(self, root):
+        proc = Path(root) / "proc"
+        proc.mkdir(parents=True, exist_ok=True)
+        return str(proc)
+
+    def _client(self, proc, pid, target, text, fd="7"):
+        pid_dir = Path(proc) / str(pid)
+        (pid_dir / "fd").mkdir(parents=True, exist_ok=True)
+        (pid_dir / "fdinfo").mkdir(parents=True, exist_ok=True)
+        link = pid_dir / "fd" / fd
+        if os.path.lexists(link):
+            os.unlink(link)
+        os.symlink(target, str(link))
+        write(str(pid_dir / "fdinfo" / fd), text)
+
+    def test_i915_usage_and_memory(self, _count):
+        root = self.drm()
+        self.intel_card(root, "card0")
+        proc = self._proc(root)
+        self._client(proc, 1000, "/dev/dri/card0",
+                     "pos: 0\n"
+                     "drm-engine-rcs0: 1000000000\n"
+                     "drm-engine-bcs0: 200000000\n"
+                     "drm-resident-memory: 104857600\n"
+                     "drm-total-memory: 209715200\n")
+        # A non-DRM fd of the same process is never counted.
+        self._client(proc, 1000, "/dev/null", "drm-resident-memory: 1\n", fd="3")
+        clock = FakeClock(0.0)
+        intel = IntelGpu(drm_root=root, power_root="no-such-powercap",
+                         clock=clock, mem_total=self.RAM, proc_root=proc)
+        gpu = all_gpus(lambda *a, **k: "", root, intel=intel)[0]
+        self.assertTrue(gpu.per_user)
+        self.assertEqual(gpu.mem_used, 104857600)
+        self.assertEqual(gpu.percent, 0.0)       # first sample primes the counters
+        # Engines grew 1.6 s of busy over 2 s of wall clock: 80 %.
+        self._client(proc, 1000, "/dev/dri/card0",
+                     "drm-engine-rcs0: 2200000000\n"
+                     "drm-engine-bcs0: 600000000\n"
+                     "drm-resident-memory: 104857600\n")
+        clock.t = 2.0
+        gpu = all_gpus(lambda *a, **k: "", root, intel=intel)[0]
+        self.assertAlmostEqual(gpu.percent, 80.0)
+        self.assertEqual(gpu.mem_used, 104857600)
+
+    def test_render_node_maps_to_its_card(self, _count):
+        root = self.drm()
+        card, device = self.intel_card(root, "card0")
+        render = Path(root) / "renderD128"
+        render.mkdir(parents=True, exist_ok=True)
+        os.symlink(device, render / "device")
+        proc = self._proc(root)
+        self._client(proc, 2000, "/dev/dri/renderD128",
+                     "drm-engine-ccs0: 500000000\n"
+                     "drm-resident-memory: 52428800\n")
+        intel = IntelGpu(drm_root=root, power_root="no-such-powercap",
+                         clock=FakeClock(0.0), mem_total=self.RAM, proc_root=proc)
+        gpu = all_gpus(lambda *a, **k: "", root, intel=intel)[0]
+        self.assertTrue(gpu.per_user)
+        self.assertEqual(gpu.mem_used, 52428800)
+
+    def test_xe_driver_same_readers(self, _count):
+        root = self.drm()
+        card, device = self.intel_card(root, "card0")
+        xe = Path(root) / "xe"
+        xe.mkdir(parents=True, exist_ok=True)
+        os.symlink(xe, device / "driver")
+        proc = self._proc(root)
+        self._client(proc, 3000, "/dev/dri/card0",
+                     "drm-engine-ccs0: 300000000\n"
+                     "drm-resident-memory: 26214400\n")
+        intel = IntelGpu(drm_root=root, power_root="no-such-powercap",
+                         clock=FakeClock(0.0), mem_total=self.RAM, proc_root=proc)
+        gpu = all_gpus(lambda *a, **k: "", root, intel=intel)[0]
+        self.assertEqual(gpu.driver, "xe")
+        self.assertTrue(gpu.per_user)
+        self.assertEqual(gpu.mem_used, 26214400)
+
+    def test_other_users_processes_ignored(self, _count):
+        """Only the current user's fdinfo is readable; foreign pids are skipped."""
+        root = self.drm()
+        card, device = self.intel_card(root, "card0")
+        write(str(card / "power" / "rc6_residency_ms"), "1000\n")
+        proc = self._proc(root)
+        self._client(proc, 4000, "/dev/dri/card0",
+                     "drm-engine-rcs0: 900000000\n"
+                     "drm-resident-memory: 999\n")
+        intel = IntelGpu(drm_root=root, power_root="no-such-powercap",
+                         clock=FakeClock(0.0), mem_total=self.RAM, proc_root=proc)
+        with patch("os.geteuid", return_value=4242):
+            gpu = all_gpus(lambda *a, **k: "", root, intel=intel)[0]
+        self.assertFalse(gpu.per_user)
+        self.assertIsNone(gpu.mem_used)
+        self.assertEqual(gpu.percent, 0.0)       # rc6 fallback still primes
+
+
 class TestCardLook(unittest.TestCase):
     """The Hardware page draws real readings, not "—", with the shared look."""
 
@@ -297,6 +401,16 @@ class TestCardLook(unittest.TestCase):
         self.assertTrue(title.startswith("Shared memory"))
         self.assertEqual(dict(details)["Used / total"], "16.0 GB")
         self.assertEqual(summary, "16.0 GB")
+
+    def test_per_user_usage_is_labelled(self):
+        """fdinfo usage counts only the current user's apps; say so plainly."""
+        snap = self._snap()
+        snap.gpu.mem_used = 2 * 1024**3
+        snap.gpu.per_user = True
+        key = "gpu:" + snap.gpu.device_id
+        rows = dict(device_rows(snap)[key][2])
+        self.assertIn("Shared memory used by your apps / total", rows)
+        self.assertEqual(rows["Shared memory used by your apps / total"], "2.0 / 16 GB")
 
     def test_metrics_populated(self):
         snap = self._snap()
