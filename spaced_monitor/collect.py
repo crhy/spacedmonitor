@@ -1098,10 +1098,15 @@ class IntelGpu:
         nanoseconds (``drm-engine-<class>``) over the wall clock, divided by
         ``drm-engine-capacity-<class>`` when a class is a group of identical
         engines; xe reports ``drm-cycles-<class>`` against
-        ``drm-total-cycles-<class>``, a ratio in the GPU clock domain. A client
-        that is new, closed, or whose counter fell contributes 0 for that
-        sample, never a negative number. The busiest class is shown, not the
-        sum of all classes. The first sample only primes the counters.
+        ``drm-total-cycles-<class>``, a GPU-wide clock every client reads the
+        same: per class the clients' busy cycles are summed and divided by the
+        largest span, never the sum of the spans, or two apps each using half
+        the GPU read half of what they do. A client that is new, closed, or
+        whose counter fell contributes 0 for that sample, never a negative
+        number. The busiest class is shown, not the sum of all classes.
+        Counters present in both samples that did not move are idle: 0.0, not
+        the rc6 estimate. None is only for the first sample or when no client
+        has counters, so the rc6 fallback takes over.
         """
         now = self._clock()
         prev = self._clients_prev.get(card)
@@ -1116,6 +1121,8 @@ class IntelGpu:
         busy_ns: dict = {}
         capacity: dict = {}
         cycles: dict = {}
+        counted = False     # some client had counters in both samples
+        still = True        # and none of their counters moved
         for key, client in current.items():
             old = previous.get(key)
             if old is None:
@@ -1124,9 +1131,12 @@ class IntelGpu:
                 before = old["engine"].get(name)
                 if before is None:
                     continue
+                counted = True
                 delta = ns - before
+                if delta != 0:
+                    still = False
                 if delta <= 0:
-                    continue                    # the counter fell: contributes 0
+                    continue                    # static or fell: contributes 0
                 busy_ns[name] = busy_ns.get(name, 0.0) + delta
                 capacity[name] = max(capacity.get(name, 1), client["capacity"].get(name, 1))
             for name, cycles_now in client["cycles"].items():
@@ -1135,19 +1145,22 @@ class IntelGpu:
                 old_cycles = old["cycles"].get(name)
                 if total is None or old_total is None or old_cycles is None:
                     continue
+                counted = True
                 span = total - old_total
                 delta = cycles_now - old_cycles
+                if delta != 0:
+                    still = False
                 if span <= 0 or delta <= 0:
                     continue                    # no clock domain or counter fell
                 entry = cycles.setdefault(name, [0.0, 0.0])
                 entry[0] += delta
-                entry[1] += span
+                entry[1] = max(entry[1], span)  # the GPU-wide clock: largest span
         busy = {name: busy_ns[name] / 1e9 / elapsed_s / capacity.get(name, 1) * 100.0
                 for name in busy_ns}
         for name, (delta, span) in cycles.items():
             busy[name] = delta / span * 100.0
         if not busy:
-            return None
+            return 0.0 if counted and still else None
         return min(100.0, max(busy.values()))
 
     def _power(self, zone: str) -> Optional[float]:
