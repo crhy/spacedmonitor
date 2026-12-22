@@ -111,6 +111,7 @@ class GpuInfo:
     shared: bool = False
     temp_label: str = ""
     per_user: bool = False
+    usage_note: Optional[str] = None
 
 
 @dataclass
@@ -358,6 +359,51 @@ def _read_num(path: str) -> Optional[float]:
             return _num(f.read())
     except OSError:
         return None
+
+
+def _fd_units(value: str) -> float:
+    """Bytes per unit of a DRM fdinfo memory figure: bytes, KiB, MiB, GiB."""
+    return {"": 1, "KiB": 1024, "MiB": 1024 ** 2, "GiB": 1024 ** 3}.get(value, 1)
+
+
+def _parse_fdinfo(text: str) -> dict:
+    """One DRM client's fdinfo: identity, engine counters and resident memory.
+
+    Kernel Documentation/gpu/drm-usage-stats.rst: one "key:\\tvalue" per line,
+    values may end in a unit (ns for engine time, KiB/MiB/GiB for memory).
+    i915 gives ``drm-engine-<class>`` busy nanoseconds with an optional
+    ``drm-engine-capacity-<class>``; xe gives ``drm-cycles-<class>`` against
+    ``drm-total-cycles-<class>`` and no engine time at all.
+    """
+    client = {"engine": {}, "capacity": {}, "cycles": {}, "total": {}, "resident": None}
+    for line in text.splitlines():
+        key, sep, value = line.partition(":")
+        if not sep:
+            continue
+        key, value = key.strip(), value.strip()
+        if key == "drm-pdev":
+            client["pdev"] = value
+        elif key == "drm-client-id":
+            client["client"] = value
+            continue
+        fields = value.split()
+        if not fields:
+            continue
+        number = _num(fields[0])
+        unit = fields[1] if len(fields) > 1 else ""
+        if number is None:
+            continue
+        if key.startswith("drm-engine-capacity-"):
+            client["capacity"][key[len("drm-engine-capacity-"):]] = number
+        elif key.startswith("drm-engine-"):
+            client["engine"][key[len("drm-engine-"):]] = number
+        elif key.startswith("drm-total-cycles-"):
+            client["total"][key[len("drm-total-cycles-"):]] = number
+        elif key.startswith("drm-cycles-"):
+            client["cycles"][key[len("drm-cycles-"):]] = number
+        elif key.startswith("drm-resident-"):
+            client["resident"] = (client["resident"] or 0.0) + number * _fd_units(unit)
+    return client
 
 
 def _mib_to_bytes(value: Optional[float]) -> Optional[int]:
@@ -853,19 +899,23 @@ class IntelGpu:
     handful of hwmon/sysfs files; the iGPU exposes none of them. These are the
     readings a non-root Spaced Monitor can reach:
 
-    * busy % from the per-client DRM fdinfo engine counters when the kernel
-      exposes them (``drm-engine-*`` busy ns in /proc/*/fdinfo, readable for
-      the user's own processes): busy = delta(engine ns) / wall clock. The rc6
-      (render-idle) residency counter is the fallback: busy = 1 -
-      delta(rc6_ms) / delta(now_ms). Newer kernels keep the counter under
-      ``cardN/gt/gt0/``; older ones under ``cardN/power/``.
+    * busy % from the per-client DRM fdinfo counters (kernel
+      Documentation/gpu/drm-usage-stats.rst), readable for the user's own
+      processes: i915 reports ``drm-engine-<class>: <ns> ns`` per client, xe
+      reports ``drm-cycles-<class>`` against ``drm-total-cycles-<class>``.
+      Busy is the busiest engine class over the sample, 0-100, never the sum of
+      all classes. The rc6 (render-idle) residency counter is the fallback and
+      is labelled an estimate: busy = 1 - delta(rc6_ms) / delta(now_ms). Newer
+      kernels keep the counter under ``cardN/gt/gt0/``; older ones under
+      ``cardN/power/``.
     * clock frequency from ``gt_act_freq_mhz`` (actual) or ``gt_cur_freq_mhz``
-      (requested), with ``gt_max_freq_mhz`` for the scale.
+      (requested), with ``gt_max_freq_mhz`` for the scale. The xe driver has
+      neither: its GuC PC frequencies live under ``cardN/tileM/gtK/freq0/``.
     * memory: the iGPU shares system RAM, so the pool shown is the i915
       aperture when a readable one exists, otherwise the RAM share (MemTotal).
-      Usage in use comes from the same fdinfo files: the ``drm-resident-*``
-      bytes of the current user's own DRM fds (the desktop's GPU use), summed
-      per card; without fdinfo counters it stays None.
+      Memory in use comes from the same fdinfo files: the ``drm-resident-*``
+      bytes (KiB / MiB / GiB, or plain bytes) of the current user's own clients
+      on this card, each client counted once; without fdinfo it stays None.
     * power from the RAPL "uncore"/"gpu"/"gt" powercap domain when its energy
       counter is readable, otherwise hidden.
 
@@ -884,7 +934,7 @@ class IntelGpu:
         self._mem_total = mem_total
         self._proc_root = proc_root
         self._rc6_prev: dict = {}      # card -> (timestamp, rc6_ms)
-        self._engine_prev: dict = {}   # card -> (timestamp, busy ns)
+        self._clients_prev: dict = {}  # card -> (timestamp, {client key: counters})
         self._energy_prev: dict = {}   # power zone -> (timestamp, energy_uj)
 
     def is_intel(self, vendor: Optional[str]) -> bool:
@@ -894,11 +944,13 @@ class IntelGpu:
     def augment(self, card: str, gpu: GpuInfo) -> GpuInfo:
         """Fill in busy %, frequency, shared memory and power for *card*."""
         gpu.shared = True
-        resident, engines = self._fd_stats(card)
+        clients = self._fd_clients(card)
+        resident = self._resident_bytes(clients)
         gpu.per_user = resident is not None
         gpu.mem_used = int(resident) if resident is not None else None
-        if engines is not None:
-            gpu.percent = self._engine_busy(card, engines)
+        busy = self._engine_busy(card, clients)
+        if busy is not None:
+            gpu.percent = busy
         else:
             rc6 = _first_readable([
                 os.path.join(card, "gt", "gt0", "rc6_residency_ms"),
@@ -906,6 +958,10 @@ class IntelGpu:
             ])
             if rc6 is not None:
                 gpu.percent = self._busy(card, rc6)
+                # rhY crhy/spaced#471: the rc6 figure is elapsed time outside
+                # the render-idle state, not a direct engine-busy measurement;
+                # label it so, next to the number it qualifies.
+                gpu.usage_note = "estimated from render-idle (RC6) residency, not engine busy"
         act = _first_readable([
             os.path.join(card, "gt", "gt0", "gt_act_freq_mhz"),
             os.path.join(card, "gt_act_freq_mhz"),
@@ -915,6 +971,8 @@ class IntelGpu:
             os.path.join(card, "gt_cur_freq_mhz"),
         ])
         freq_path = act or cur
+        if freq_path is None:
+            freq_path = _first_readable(self._xe_freq_paths(card))
         if freq_path is not None:
             gpu.freq_mhz = _read_num(freq_path)
         max_path = _first_readable([
@@ -930,7 +988,13 @@ class IntelGpu:
         return gpu
 
     def _busy(self, card: str, rc6_path: str) -> Optional[float]:
-        """Percent busy from the rc6 residency delta since the last sample."""
+        """Percent busy from the rc6 residency delta since the last sample.
+
+        The first sample only primes the counter, and a counter that went
+        backwards (driver reload, suspend/resume) invalidates the old delta:
+        both read as None ("—"), never a fabricated 0% or 100%. The new
+        reading still becomes the baseline, so the next sample recovers.
+        """
         rc6 = _read_num(rc6_path)
         if rc6 is None:
             return None
@@ -938,38 +1002,50 @@ class IntelGpu:
         prev = self._rc6_prev.get(card)
         self._rc6_prev[card] = (now, rc6)
         if prev is None:
-            return 0.0
+            return None
         prev_ts, prev_rc6 = prev
         elapsed_ms = (now - prev_ts) * 1000.0
         if elapsed_ms <= 0:
             return 0.0
+        if rc6 < prev_rc6:
+            return None
         idle_ms = max(0.0, rc6 - prev_rc6)
         idle = min(1.0, idle_ms / elapsed_ms)
         return (1.0 - idle) * 100.0
 
-    def _fd_stats(self, card: str):
-        """(resident bytes, engine busy ns) from the current user's DRM fds.
+    def _xe_freq_paths(self, card: str) -> list:
+        """The xe driver's frequency files under every tile/gt, best first.
 
-        The kernel exposes each DRM client's usage through its fdinfo: a
-        process that opened /dev/dri/cardN or a render node has readable
-        ``drm-engine-*`` busy counters (ns) and ``drm-resident-*`` /
-        ``drm-total-*`` memory counters (bytes) in /proc/<pid>/fdinfo/<fd>.
-        Only the current user's own processes are scanned (their fdinfo is
-        readable without root), so the figures cover the desktop's GPU use.
-        Either figure is None when no fd of this card exposes it.
+        xe has no gt_*_freq_mhz files; its GuC PC frequencies sit under
+        ``cardN/tileM/gtK/freq0/`` in MHz: act_freq is the frequency PCODE
+        actually resolved, cur_freq the one GuC PC requested, rp0_freq the
+        maximum RPN level. Tiles and GTs are globbed in sorted order, never
+        hardcoded to tile0/gt0, so multi-tile xe parts are found too.
         """
-        card_name = os.path.basename(card)
-        try:
-            card_dev = os.path.realpath(os.path.join(card, "device"))
-        except OSError:
-            card_dev = None
-        resident: Optional[float] = None
-        engines: Optional[float] = None
+        paths = []
+        for attr in ("act_freq", "cur_freq", "rp0_freq"):
+            for tile in sorted(glob.glob(os.path.join(card, "tile*"))):
+                paths.extend(sorted(glob.glob(os.path.join(tile, "gt*", "freq0", attr))))
+        return paths
+
+    def _fd_clients(self, card: str) -> list:
+        """The current user's DRM clients on *card*, each counted once.
+
+        Kernel Documentation/gpu/drm-usage-stats.rst: every client of a card
+        exports its usage through /proc/<pid>/fdinfo/<fd>, readable for the
+        user's own processes without root. Only fds that link into /dev/dri/
+        are read, and the card is matched by the client's ``drm-pdev`` (its PCI
+        slot) rather than guessed from render node names. The same client
+        (same drm-pdev and drm-client-id) appears under several fds and in
+        forked processes, so it is counted once.
+        """
+        pdev = self._card_pdev(card)
         try:
             pids = os.listdir(self._proc_root)
         except OSError:
-            return None, None
+            return []
         uid = os.geteuid()
+        clients: dict = {}
         for pid in pids:
             pid_dir = os.path.join(self._proc_root, pid)
             try:
@@ -985,49 +1061,94 @@ class IntelGpu:
                     continue
                 if not target.startswith("/dev/dri/"):
                     continue
-                name = os.path.basename(target)
-                if name == card_name:
-                    pass
-                elif name.startswith("renderD"):
-                    # A render node belongs to a card when both point at the
-                    # same PCI device; match through the sysfs render dirs.
-                    try:
-                        rd_dev = os.path.realpath(os.path.join(self._drm_root, name, "device"))
-                    except OSError:
-                        continue
-                    if card_dev is None or rd_dev != card_dev:
-                        continue
-                else:
-                    continue
                 try:
                     with open(os.path.join(pid_dir, "fdinfo", fd),
                               encoding="ascii", errors="replace") as fh:
                         text = fh.read()
                 except OSError:
                     continue
-                for line in text.splitlines():
-                    key, _, value = line.partition(":")
-                    num = _num(value.strip())
-                    if num is None:
-                        continue
-                    if key.startswith("drm-engine-"):
-                        engines = (engines or 0.0) + num
-                    elif key.startswith("drm-resident-"):
-                        resident = (resident or 0.0) + num
-        return resident, engines
+                client = _parse_fdinfo(text)
+                if pdev is not None and client.get("pdev") != pdev:
+                    continue
+                key = (client.get("pdev"), client.get("client") or pid)
+                client["key"] = key
+                clients.setdefault(key, client)
+        return list(clients.values())
 
-    def _engine_busy(self, card: str, busy_ns: float) -> Optional[float]:
-        """Percent busy from the fdinfo engine-counter delta since last sample."""
+    def _card_pdev(self, card: str) -> Optional[str]:
+        """The card's PCI slot address (drm-pdev), or None when unreadable."""
+        try:
+            return os.path.basename(os.path.realpath(os.path.join(card, "device")))
+        except OSError:
+            return None
+
+    def _resident_bytes(self, clients: list) -> Optional[float]:
+        """Resident memory of these clients in bytes, or None when unreported.
+
+        ``drm-resident-<region>`` is the backing store actually instantiated;
+        the unit is bytes, KiB, MiB or GiB (Documentation/gpu/drm-usage-stats).
+        """
+        values = [c["resident"] for c in clients if c["resident"] is not None]
+        return sum(values) if values else None
+
+    def _engine_busy(self, card: str, clients: list) -> Optional[float]:
+        """Busiest engine class, 0-100, from the per-client counter deltas.
+
+        Counters are kept per client and per engine class. i915 reports busy
+        nanoseconds (``drm-engine-<class>``) over the wall clock, divided by
+        ``drm-engine-capacity-<class>`` when a class is a group of identical
+        engines; xe reports ``drm-cycles-<class>`` against
+        ``drm-total-cycles-<class>``, a ratio in the GPU clock domain. A client
+        that is new, closed, or whose counter fell contributes 0 for that
+        sample, never a negative number. The busiest class is shown, not the
+        sum of all classes. The first sample only primes the counters.
+        """
         now = self._clock()
-        prev = self._engine_prev.get(card)
-        self._engine_prev[card] = (now, busy_ns)
+        prev = self._clients_prev.get(card)
+        current = {c["key"]: c for c in clients}
+        self._clients_prev[card] = (now, current)
         if prev is None:
-            return 0.0
-        prev_ts, prev_ns = prev
+            return None
+        prev_ts, previous = prev
         elapsed_s = now - prev_ts
         if elapsed_s <= 0:
-            return 0.0
-        return min(100.0, (busy_ns - prev_ns) / 1e9 / elapsed_s * 100.0)
+            return None
+        busy_ns: dict = {}
+        capacity: dict = {}
+        cycles: dict = {}
+        for key, client in current.items():
+            old = previous.get(key)
+            if old is None:
+                continue                        # a new client contributes 0
+            for name, ns in client["engine"].items():
+                before = old["engine"].get(name)
+                if before is None:
+                    continue
+                delta = ns - before
+                if delta <= 0:
+                    continue                    # the counter fell: contributes 0
+                busy_ns[name] = busy_ns.get(name, 0.0) + delta
+                capacity[name] = max(capacity.get(name, 1), client["capacity"].get(name, 1))
+            for name, cycles_now in client["cycles"].items():
+                total = client["total"].get(name)
+                old_total = old["total"].get(name)
+                old_cycles = old["cycles"].get(name)
+                if total is None or old_total is None or old_cycles is None:
+                    continue
+                span = total - old_total
+                delta = cycles_now - old_cycles
+                if span <= 0 or delta <= 0:
+                    continue                    # no clock domain or counter fell
+                entry = cycles.setdefault(name, [0.0, 0.0])
+                entry[0] += delta
+                entry[1] += span
+        busy = {name: busy_ns[name] / 1e9 / elapsed_s / capacity.get(name, 1) * 100.0
+                for name in busy_ns}
+        for name, (delta, span) in cycles.items():
+            busy[name] = delta / span * 100.0
+        if not busy:
+            return None
+        return min(100.0, max(busy.values()))
 
     def _power(self, zone: str) -> Optional[float]:
         """Watts from the powercap domain's energy delta, or None if unreadable."""

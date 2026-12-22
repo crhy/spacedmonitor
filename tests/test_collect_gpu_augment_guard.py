@@ -136,7 +136,7 @@ class TestIntelGpuAugment(unittest.TestCase):
 
     def test_first_sample_baseline(self):
         gpu = self._augment()
-        assert gpu.percent == 0.0            # first sample is the rc6 baseline
+        assert gpu.percent is None           # first sample only primes the rc6 baseline
         assert gpu.freq_mhz == 950.0         # gt_act beats gt_cur
         assert gpu.freq_max_mhz == 1100.0
         assert gpu.mem_total == self.MEM
@@ -160,7 +160,7 @@ class TestIntelGpuAugment(unittest.TestCase):
         assert gpu.percent == 95.0           # 50 ms rc6 idle of 1000 ms
         assert gpu.power_w == 0.5            # 500000 uJ / 1 s / 1e6
 
-    def test_rc6_counter_reset_busy_is_100(self):
+    def test_rc6_counter_reset_reads_unavailable(self):
         self._augment()
         self._reinit(os.path.join(self.card, "gt", "gt0", "rc6_residency_ms"), "150")
         self.clock.t = 101.0
@@ -168,7 +168,7 @@ class TestIntelGpuAugment(unittest.TestCase):
         self._reinit(os.path.join(self.card, "gt", "gt0", "rc6_residency_ms"), "50")
         self.clock.t = 102.0
         gpu = self._augment()
-        assert gpu.percent == 100.0          # idle delta clamped to 0
+        assert gpu.percent is None           # reset: the old delta is meaningless, re-primed
 
     def test_energy_wrap_uses_max_energy_range(self):
         self._augment()
@@ -191,7 +191,7 @@ class TestIntelGpuAugment(unittest.TestCase):
         gpu = IntelGpu(drm_root=legacy.name, power_root=os.path.join(legacy.name, "none"),
                        clock=clock, mem_total=self.MEM)
         first = gpu.augment(card, GpuInfo("iGPU", None, None, None, None, None))
-        assert first.percent == 0.0
+        assert first.percent is None         # first sample only primes the rc6 baseline
         assert first.freq_mhz == 900.0
         assert first.freq_max_mhz == 1100.0
         assert first.power_w is None         # no powercap zone

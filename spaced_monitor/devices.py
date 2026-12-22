@@ -104,11 +104,14 @@ def device_rows(snap):
         if g.freq_max_mhz is not None:
             frequency_rows.append(("Reported frequency range", f"{fmt.ghz(g.freq_mhz)} – {fmt.ghz(g.freq_max_mhz)}"
                                    if g.freq_mhz is not None else fmt.ghz(g.freq_max_mhz)))
+        usage_text = fmt.percent(g.percent)
+        if g.percent is not None and g.usage_note:
+            usage_text = f"{usage_text} ({g.usage_note})"
         gpu_rows["gpu:" + g.device_id] = (g.name or "GPU",
             f"{fmt.percent(g.percent)} · {fmt.temp(g.temp_c)} · {memory_summary}", [
                 ("Model", g.name or "Unavailable"), ("Device identity", g.device_id),
                 ("Driver", g.driver or "Unavailable"), ("PCIe link", g.pci_link or "Unavailable"),
-                ("Usage", fmt.percent(g.percent)),
+                ("Usage", usage_text),
                 ("Temperature", fmt.temp(g.temp_c) + (f" {g.temp_label}" if g.temp_label else "")),
                 ("Board power", fmt.watts(g.power_w)),
             ] + frequency_rows + memory_rows)
