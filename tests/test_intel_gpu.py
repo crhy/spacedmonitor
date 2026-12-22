@@ -236,7 +236,6 @@ class TestXeDriver(Fixtures):
         gpu = all_gpus(lambda *a, **k: "", root, intel=intel)[0]
         self.assertEqual(gpu.freq_mhz, 350.0)
 
-    @unittest.skipIf(os.geteuid() == 0, "root can read anything")
     def test_unreadable_xe_freq_unavailable(self, _count):
         root = self.drm()
         card, _ = self.intel_card(root, "card0")
@@ -333,7 +332,6 @@ class TestPowercap(Fixtures):
         intel = IntelGpu(drm_root=drm, power_root=rapl, clock=FakeClock(0.0), mem_total=self.RAM)
         self.assertIsNone(all_gpus(lambda *a, **k: "", drm, intel=intel)[0].power_w)
 
-    @unittest.skipIf(os.geteuid() == 0, "root can read anything")
     def test_unreadable_energy_hidden(self, _count):
         drm = self.drm()
         self.intel_card(drm, "card0")
@@ -525,6 +523,134 @@ class TestFdinfoClients(Fixtures):
         clock.t = 2.0
         gpu = all_gpus(lambda *a, **k: "", root, intel=intel)[0]
         self.assertAlmostEqual(gpu.percent, 20.0)
+
+    def test_xe_two_clients_half_each_read_full(self, _count):
+        """xe's total-cycles clock is GPU-wide: every client reads the same one.
+
+        Two apps each doing half the GPU's cycles read 100 %, not 50 %: per
+        class the clients' busy cycles are summed and divided by the largest
+        span, never the sum of the spans.
+        """
+        root = self.drm()
+        self.intel_card(root, "card0")
+        proc = self._proc(root)
+        self._client(proc, 3000, "/dev/dri/card0", self.XE)
+        self._client(proc, 3001, "/dev/dri/card0",
+                     "drm-driver:\txe\n"
+                     "drm-client-id:\t13\n"
+                     "drm-pdev:\t0000:00:02.0\n"
+                     "drm-cycles-render:\t500000\n"
+                     "drm-total-cycles-render:\t1000000\n"
+                     "drm-resident-system:\t2 MiB\n", fd="3")
+        clock = FakeClock(0.0)
+        intel = self._intel(root, proc, clock)
+        all_gpus(lambda *a, **k: "", root, intel=intel)
+        # Both clients report the same 2000000 cycles that passed and each did
+        # 1000000 of them: half the GPU each, one card fully busy.
+        self._client(proc, 3000, "/dev/dri/card0",
+                     "drm-driver:\txe\n"
+                     "drm-client-id:\t12\n"
+                     "drm-pdev:\t0000:00:02.0\n"
+                     "drm-cycles-render:\t1300000\n"
+                     "drm-total-cycles-render:\t3000000\n"
+                     "drm-resident-system:\t26 MiB\n")
+        self._client(proc, 3001, "/dev/dri/card0",
+                     "drm-driver:\txe\n"
+                     "drm-client-id:\t13\n"
+                     "drm-pdev:\t0000:00:02.0\n"
+                     "drm-cycles-render:\t1500000\n"
+                     "drm-total-cycles-render:\t3000000\n"
+                     "drm-resident-system:\t2 MiB\n", fd="3")
+        clock.t = 2.0
+        gpu = all_gpus(lambda *a, **k: "", root, intel=intel)[0]
+        self.assertAlmostEqual(gpu.percent, 100.0)
+
+    def test_xe_busy_client_plus_idle_client(self, _count):
+        """One xe client at 30 % plus an idle one: the idle one adds nothing."""
+        root = self.drm()
+        self.intel_card(root, "card0")
+        proc = self._proc(root)
+        self._client(proc, 3000, "/dev/dri/card0", self.XE)
+        self._client(proc, 3001, "/dev/dri/card0",
+                     "drm-driver:\txe\n"
+                     "drm-client-id:\t13\n"
+                     "drm-pdev:\t0000:00:02.0\n"
+                     "drm-cycles-render:\t100000\n"
+                     "drm-total-cycles-render:\t1000000\n"
+                     "drm-resident-system:\t2 MiB\n", fd="3")
+        clock = FakeClock(0.0)
+        intel = self._intel(root, proc, clock)
+        all_gpus(lambda *a, **k: "", root, intel=intel)
+        # The busy client did 600000 of the 2000000 cycles that passed: 30 %.
+        self._client(proc, 3000, "/dev/dri/card0",
+                     "drm-driver:\txe\n"
+                     "drm-client-id:\t12\n"
+                     "drm-pdev:\t0000:00:02.0\n"
+                     "drm-cycles-render:\t900000\n"
+                     "drm-total-cycles-render:\t3000000\n"
+                     "drm-resident-system:\t26 MiB\n")
+        # The idle client's counters did not move at all.
+        self._client(proc, 3001, "/dev/dri/card0",
+                     "drm-driver:\txe\n"
+                     "drm-client-id:\t13\n"
+                     "drm-pdev:\t0000:00:02.0\n"
+                     "drm-cycles-render:\t100000\n"
+                     "drm-total-cycles-render:\t1000000\n"
+                     "drm-resident-system:\t2 MiB\n", fd="3")
+        clock.t = 2.0
+        gpu = all_gpus(lambda *a, **k: "", root, intel=intel)[0]
+        self.assertAlmostEqual(gpu.percent, 30.0)
+
+    def test_idle_counters_read_zero_not_fallback(self, _count):
+        """Counters in both samples that did not move are idle: 0 %, not the
+        rc6 estimate, whose note would flicker between the two labels.
+        """
+        root = self.drm()
+        self.intel_card(root, "card0")                       # i915 client
+        self.intel_card(root, "card1", pdev="0000:00:02.1")  # xe client
+        xe = Path(root) / "xe"
+        xe.mkdir(parents=True, exist_ok=True)
+        os.symlink(xe, Path(root) / "pci" / "0000:00:02.1" / "driver")
+        proc = self._proc(root)
+        self._client(proc, 1000, "/dev/dri/card0",
+                     "drm-driver:\ti915\n"
+                     "drm-pdev:\t0000:00:02.0\n"
+                     "drm-client-id:\t7\n"
+                     "drm-engine-render:\t9000000000 ns\n"
+                     "drm-resident-system:\t2 MiB\n")
+        self._client(proc, 3000, "/dev/dri/card1",
+                     "drm-driver:\txe\n"
+                     "drm-client-id:\t12\n"
+                     "drm-pdev:\t0000:00:02.1\n"
+                     "drm-cycles-render:\t300000\n"
+                     "drm-total-cycles-render:\t1000000\n"
+                     "drm-resident-system:\t26 MiB\n", fd="3")
+        clock = FakeClock(0.0)
+        intel = self._intel(root, proc, clock)
+        all_gpus(lambda *a, **k: "", root, intel=intel)      # primes both cards
+        clock.t = 2.0
+        gpus = all_gpus(lambda *a, **k: "", root, intel=intel)
+        self.assertEqual(gpus[0].percent, 0.0)               # i915, counters still
+        self.assertIsNone(gpus[0].usage_note)
+        self.assertEqual(gpus[1].percent, 0.0)               # xe, counters still
+        self.assertIsNone(gpus[1].usage_note)
+
+    def test_no_clients_falls_back_to_rc6_estimate(self, _count):
+        """No client has counters: the rc6 estimate stays, with its note."""
+        root = self.drm()
+        card, _ = self.intel_card(root, "card0")
+        rc6 = card / "power" / "rc6_residency_ms"
+        write(str(rc6), "1000\n")
+        proc = self._proc(root)                              # processes, no DRM fd
+        clock = FakeClock(0.0)
+        intel = self._intel(root, proc, clock)
+        first = all_gpus(lambda *a, **k: "", root, intel=intel)[0]
+        self.assertIsNone(first.percent)                     # first sample primes
+        write(str(rc6), "5000\n")
+        clock.t = 10.0
+        gpu = all_gpus(lambda *a, **k: "", root, intel=intel)[0]
+        self.assertAlmostEqual(gpu.percent, 60.0)            # rc6 estimate, not busy
+        self.assertIn("render-idle", gpu.usage_note)
 
     def test_fallen_counter_contributes_zero(self, _count):
         """A client whose counter went backwards adds 0, never a negative busy."""
