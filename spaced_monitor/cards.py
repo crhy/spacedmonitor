@@ -297,7 +297,7 @@ class GpuMemoryCard(_MemoryLikeCard):
         if gpu and gpu.shared:
             self._title_lbl.set_text("Shared" + (f" · {gpu.name}" if gpu.name else ""))
         else:
-            self._title_lbl.set_text("VRAM" + (f" · {gpu.name}" if gpu else ""))
+            self._title_lbl.set_text("VRAM" + (f" · {gpu.name}" if gpu and gpu.name else ""))
         if gpu and gpu.mem_total and gpu.mem_used is not None:
             used = gpu.mem_used
             total = gpu.mem_total
@@ -440,7 +440,7 @@ class DiskCard(Gtk.Box):
         self._pal = pal
         self._bar._pal = pal
         self._spark._pal = pal
-        self._spark._series = [[pal.disk_read, e[1]] for e in self._spark._series]
+        self._spark._series = [[c, e[1]] for c, e in zip((pal.disk_read, pal.disk_write), self._spark._series)]
         self._bar.queue_draw()
         self._spark.queue_draw()
         if self._last is not None:
@@ -495,7 +495,7 @@ class NetworkCard(Gtk.Box):
         """Swap palette and re-colour the rate labels."""
         self._pal = pal
         self._spark._pal = pal
-        self._spark._series = [[pal.net_download, e[1]] for e in self._spark._series]
+        self._spark._series = [[c, e[1]] for c, e in zip((pal.net_download, pal.net_upload), self._spark._series)]
         self._spark.queue_draw()
         if self._last is not None:
             self._render(self._last)
