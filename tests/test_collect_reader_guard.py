@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Offline guards for the never-tested sysfs/command readers in collect.py.
 
 These helpers read sysfs/proc or shell out; none of them need a GPU, NVML,

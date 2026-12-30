@@ -24,7 +24,8 @@ Further work is tracked in [crhy/spaced#385](https://github.com/crhy/spaced/issu
 - **Focus**: double-click any card to make it fill the window; double-click again to restore.
 
 Native Debian package (Python, GTK 3), published on each GitHub release; the Spaced Linux
-APT repository also distributes the package. No systemd. GPL-3.0-or-later.
+APT repository also distributes the package. No systemd. rhY License 1.0
+(LicenseRef-rhY-1.0 OR GPL-3.0-or-later).
 
 ## Install
 

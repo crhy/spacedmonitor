@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Live UI test: drive the real MonitorWindow with real samplers under Xvfb.
 
 Tests layout correctness at four window sizes: 620x420, 1000x700, 1400x900,

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Offline guards for the never-tested helpers of pages.py.
 
 _fraction, system_only and _value_text touch no Gtk widget and no display,

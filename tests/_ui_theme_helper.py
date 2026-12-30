@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Helper for ui_themes: create a MonitorWindow with fake data, capture screenshot.
 
 Usage: python3 tests/_ui_theme_helper.py <output_png_path>

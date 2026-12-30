@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """ctypes wrapper around libnvidia-ml.so.1 — no subprocess, no nvidia-smi."""
 from __future__ import annotations
 

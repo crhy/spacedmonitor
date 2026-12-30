@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Offline guards for the never-tested pure math helpers in widgets.py.
 
 _clamp, _arc_point, _graph_area, _value_y, _interp_y, _envelope and

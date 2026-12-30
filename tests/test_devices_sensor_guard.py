@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Offline guards for the never-tested sensor_name and gpu_devices helpers.
 
 spaced_monitor/devices.py is GTK-independent (it imports only deque, Path,

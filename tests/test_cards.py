@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Unit tests for the gauge cards in spaced_monitor.cards.
 
 Every card is built headless with the real DARK palette and updated from a

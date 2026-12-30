@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """UI theme test: verify the monitor follows desktop themes.
 
 For each Spaced theme, spawn a subprocess with GTK_THEME set, capture a

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Offline guards for the never-tested text parsers in spaced_monitor.collect.
 
 These helpers parse text or a sysfs path only: no GPU, no NVML, no live

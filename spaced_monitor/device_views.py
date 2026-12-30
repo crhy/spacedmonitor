@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Compact persistent hardware rows and a single-device detail page."""
 import gi
 gi.require_version("Gtk", "3.0")

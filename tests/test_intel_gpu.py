@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Intel integrated (i915) GPU reader: fake sysfs trees, no root.
 
 rhY's report crhy/spaced#438: an i5-8500 + Intel UHD 630 showed "—" for usage,

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Offline guards for the never-tested process-ownership and signal helpers.
 
 _current_user, _safe_exe, _safe_cmdline, _oneshot, _refusal and _signal_all

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Main application: window, top bar, pages, cards, footer, worker thread."""
 
 from __future__ import annotations
@@ -375,7 +375,7 @@ class MonitorWindow(Gtk.Window):
         dialog.set_website("https://github.com/crhy/spacedmonitor")
         dialog.set_website_label("Spaced Monitor on GitHub")
         dialog.set_logo_icon_name("org.spacedlinux.Monitor")
-        dialog.set_license_type(Gtk.License.GPL_3_0)
+        dialog.set_license("rhY License 1.0 (LicenseRef-rhY-1.0 OR GPL-3.0-or-later)")
         dialog.run()
         dialog.destroy()
 

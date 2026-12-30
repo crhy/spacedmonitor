@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Offline transport guards for the never-tested readers in spaced_monitor/nvml.py.
 
 device_uuid, utilization, power_usage, driver_version, pci_link and _shutdown,

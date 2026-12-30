@@ -43,18 +43,18 @@ cp packaging/org.spacedlinux.Monitor.svg "$stage/usr/share/icons/hicolor/scalabl
 mkdir -p "$stage/usr/share/doc/${pkg}"
 cp LICENSE "$stage/usr/share/doc/${pkg}/LICENSE"
 cat > "$stage/usr/share/doc/${pkg}/copyright" <<'EOF'
-Format: GPL-3.0-or-later
+Format: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 
-Spaced Monitor is free software: you can redistribute it and/or modify
-it under the terms of the GNU General Public License, version 3 or later,
-as published by the Free Software Foundation.
+Spaced Monitor is free software licensed under the rhY License 1.0
+(LicenseRef-rhY-1.0 OR GPL-3.0-or-later): you may use, copy, change and
+share it for any purpose.
 
 This program includes code derived from Proxmox VE / PXVIRT, which is
 licensed under the GNU Affero General Public License, version 3 (AGPLv3).
 Upstream copyright notices are kept intact. "Proxmox" is a trademark and
 is not used as a brand name here.
 
-The full text of GPL-3.0-or-later is in /usr/share/doc/spaced-monitor/
+The full text of the rhY License 1.0 is in /usr/share/doc/spaced-monitor/
 LICENSE (see the repository LICENSE file).
 EOF
 

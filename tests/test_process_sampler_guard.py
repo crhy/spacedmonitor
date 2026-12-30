@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Offline guards for the never-tested ProcessSampler helpers in processes.py.
 
 _has_exe, _is_kernel_thread and _io_delta are only ever driven indirectly

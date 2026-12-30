@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Tests for the Cairo-drawn widgets (rendered headless on cairo surfaces)."""
 
 import math

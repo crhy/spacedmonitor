@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Shared, GTK-independent device summaries and full detail rows."""
 from collections import deque
 from pathlib import Path

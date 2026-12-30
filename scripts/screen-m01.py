@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Render the Intel UHD 630 (crhy/spaced#438) fix to docs/screens/m01-intel-gpu.png.
 
 Builds a fake sysfs tree for an i5-8500 + Intel UHD 630 (i915, PCI 0000:00:02.0),

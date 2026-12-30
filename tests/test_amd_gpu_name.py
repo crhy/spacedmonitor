@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """AMD cards get GPU Manager's friendly name from lspci, cached per device.
 
 The fake sysfs mirrors bigboy's Ryzen 610M (0000:10:00.0 behind AMD's

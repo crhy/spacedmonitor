@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Contract tests for the spaced_monitor.suggestions pressure hints.
 
 Hermetic: stdlib only, no GTK, no network, no live /sys. The Suggestions

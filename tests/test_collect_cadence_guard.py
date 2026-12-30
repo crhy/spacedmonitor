@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Offline guards for the never-tested cadence helpers of collect.py.
 
 Sampler._interfaces/_gpu_extra and HwmonTemps._discover are only ever driven

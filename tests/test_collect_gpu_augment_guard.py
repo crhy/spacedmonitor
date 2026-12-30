@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Offline guards for the never-tested Intel-GPU reader helpers in collect.py.
 
 RateSampler._rate/_net_by_iface/_net_totals/_root_usage run against an

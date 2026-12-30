@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-3.0-or-later
+# SPDX-License-Identifier: LicenseRef-rhY-1.0 OR GPL-3.0-or-later
 """Offline guards for the never-tested colour and settings primitives in
 spaced_monitor/theme.py: _hex, _css_colour, _settings_path, _gtk_preference
 and _theme_from_environment, plus the resolve_theme('system') fallback that
