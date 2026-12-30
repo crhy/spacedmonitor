@@ -15,7 +15,7 @@ mapfile -t sh < <(find scripts -name '*.sh' | sort)
 [ "${#sh[@]}" -eq 0 ] || shellcheck "${sh[@]}"
 echo "OK: shell scripts pass shellcheck"
 
-timeout 300 python3 -m unittest discover -s tests -t . 2>&1 | tail -n 3
+timeout 300 xvfb-run -a python3 -m unittest discover -s tests -t . 2>&1 | tail -n 3
 echo "OK: unit tests"
 
 if [ -f tests/ui_smoke.py ]; then
