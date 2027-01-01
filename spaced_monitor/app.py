@@ -138,12 +138,15 @@ class MonitorWindow(Gtk.Window):
     """The main Spaced Monitor window."""
 
     _GAUGE_MIN_H = 100  # minimum height for the gauge card row
+    _OPEN_SIZE = (850, 620)  # opening size; grows once to fit the overview
 
     def __init__(self, sampler: Callable[[], Snapshot], refresh_ms: int = 1000,
                  pal=None, proc_sampler: Callable[[], list] | None = None) -> None:
         super().__init__(title="Spaced Monitor")
         fmt.CELSIUS = preferences.load_celsius()
-        self.set_default_size(850, 620)
+        self.set_default_size(*self._OPEN_SIZE)
+        self._fits_left = 3  # layout passes that may still grow the window
+        self._fit_source = 0
         self._pal = pal or theme_mod.palette("dark")
         self._sampler = sampler
         self._refresh_ms = refresh_ms
@@ -459,6 +462,53 @@ class MonitorWindow(Gtk.Window):
         scroll.add(outer)
         return scroll
 
+    def _fit_overview(self) -> bool:
+        """Timer body: repeat until the overview fits or nothing can change."""
+        again = self._grow_to_overview()
+        if not again:
+            self._fit_source = 0
+        return again
+
+    def _grow_to_overview(self) -> bool:
+        """Open tall enough to show the whole overview without a scroll bar.
+
+        How much room it needs depends on the theme, the font and the number
+        of graphics cards, so it is known only after the first readings. The
+        window grows at most to the free height of its monitor, and never
+        again once the user picked a size.
+        """
+        if self._fits_left <= 0 or self._tab != "overview" or self._detail_key:
+            return False
+        gdk_win = self.get_window()
+        width, height = self.get_size()
+        if (gdk_win is None or gdk_win.get_state() & (
+                Gdk.WindowState.MAXIMIZED | Gdk.WindowState.FULLSCREEN
+                | Gdk.WindowState.TILED)
+                or (width, height) != getattr(self, "_fit_size", self._OPEN_SIZE)):
+            self._fits_left = 0
+            return False
+        adj = self._overview.get_vadjustment()
+        missing = int(adj.get_upper() - adj.get_page_size())
+        if missing <= 0:
+            self._fits_left = 0
+            return False
+        area = self.get_display().get_monitor_at_window(gdk_win).get_workarea()
+        frame = gdk_win.get_frame_extents()
+        room = area.height - (frame.height - gdk_win.get_height())
+        wanted = min(height + missing, room)
+        if wanted <= height:
+            self._fits_left = 0
+            return False
+        self._fits_left -= 1
+        self._fit_size = (width, wanted)
+        self.resize(width, wanted)
+        # Keep the title bar and the bottom edge on the screen.
+        bottom = area.y + area.height
+        if frame.y + frame.height + wanted - height > bottom:
+            self.move(frame.x, max(area.y, bottom - wanted
+                                   - (frame.height - gdk_win.get_height())))
+        return True
+
     def _mid_extent(self, ov_w: int, graphs_h: int) -> tuple[bool, int]:
         """Extent (px) the graphs splitter runs along, given its orientation."""
         horizontal = self._paned_mid_h.get_orientation() == Gtk.Orientation.HORIZONTAL
@@ -714,6 +764,9 @@ class MonitorWindow(Gtk.Window):
         if self._detail_key is not None:
             self._details.update(snap)
         self._status_lbl.set_text("Updated just now")
+        if self._fits_left > 0 and not self._fit_source:
+            # After GTK laid out the cards this snapshot added.
+            self._fit_source = GLib.timeout_add(150, self._fit_overview)
         return False
 
     def _apply_apps(self, apps: list) -> bool:
@@ -742,6 +795,9 @@ class MonitorWindow(Gtk.Window):
     def _on_close(self, *_args) -> bool:
         """Stop the worker thread on window close."""
         self._stop_event.set()
+        if self._fit_source:
+            GLib.source_remove(self._fit_source)
+            self._fit_source = 0
         return False
 
     def _on_theme_toggle(self, _btn) -> None:

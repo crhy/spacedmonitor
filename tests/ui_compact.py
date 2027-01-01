@@ -20,13 +20,17 @@ def main():
     win.show_tab_only()
     win.start_worker()
     _pump(3)
+    # The window opens at a size that shows the whole overview (#688 of
+    # crhy/spaced), and a size picked afterwards is kept.
+    adj = win._overview.get_vadjustment()
+    assert adj.get_upper() <= adj.get_page_size(), (
+        "scroll bar at opening size", win.get_size(), adj.get_upper(), adj.get_page_size())
+    opened = tuple(win.get_size())
+    assert opened[0] == 850 and opened[1] >= 620, opened
     win.resize(850, 620)
     _pump(2)
     _capture_window(win, "build/screenshots/compact-850x620.png")
-    adj = win._overview.get_vadjustment()
     assert tuple(win.get_size()) == (850, 620)
-    if len(win._snapshot.gpus) <= 3:
-        assert adj.get_upper() <= adj.get_page_size() + 1, (adj.get_upper(), adj.get_page_size())
     cards = [child.get_child() for child in win._gauges.get_children()]
     assert cards[:4] == [win._cpu_card, win._mem_card, win._gpu_card, win._gmem_card]
     assert win._temp_card._graph._compact
