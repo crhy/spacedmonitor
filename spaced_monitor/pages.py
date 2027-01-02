@@ -596,6 +596,7 @@ class _GpuCard(_HCard):
         self._gauge.set_percent(gpu.percent)
         self._load.set_label(fmt.percent(gpu.percent))
         self._lines[0].set_label(
+            "asleep, saving power" if gpu.asleep else
             f"temp {fmt.temp(gpu.temp_c)}  power {fmt.watts(gpu.power_w)}")
         if gpu.shared and gpu.mem_used is not None:
             self._lines[1].set_label(

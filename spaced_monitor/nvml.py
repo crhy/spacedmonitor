@@ -43,7 +43,7 @@ def _init() -> bool:
 
 
 def _shutdown() -> None:
-    """Call nvmlShutdown at process exit."""
+    """Call nvmlShutdown: at process exit, and to let an idle card sleep."""
     global _initialized
     if not _initialized:
         return
@@ -52,6 +52,7 @@ def _shutdown() -> None:
         lib.nvmlShutdown.restype = ctypes.c_int
         lib.nvmlShutdown()
     _initialized = False
+    atexit.unregister(_shutdown)
 
 
 def _device_handle(lib: ctypes.CDLL, index: int = 0):
@@ -121,6 +122,11 @@ class _ProcUtil(ctypes.Structure):
 def available() -> bool:
     """True when NVML can be loaded and initialised."""
     return _init()
+
+
+def release() -> None:
+    """Let go of the cards so that they can sleep; the next reading connects again."""
+    _shutdown()
 
 
 def device_count() -> int:

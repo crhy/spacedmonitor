@@ -111,6 +111,7 @@ class GpuInfo:
     shared: bool = False
     temp_label: str = ""
     per_user: bool = False
+    asleep: bool = False  # switched off by the kernel to save power; no readings
     usage_note: Optional[str] = None
 
 
@@ -714,21 +715,8 @@ def _amd_gpu_name_uncached(dev: str, run: Callable) -> Optional[str]:
     return None
 
 
-def all_gpus(run: Callable = None, drm_root: str = "/sys/class/drm",
-             intel: "IntelGpu" = None, pci_ids: Optional[str] = None) -> list[GpuInfo]:
-    """All NVIDIA and DRM devices, without conflating identical model names.
-
-    NVML is preferred; its fallback is one batched, bounded command. DRM
-    supplies AMD/Intel devices even when NVIDIA devices are also present.
-    Only already exposed read-only sysfs attributes are accessed. When *intel*
-    is given, Intel integrated (i915) cards additionally get busy %, frequency,
-    shared memory and power from sysfs; it keeps busy/power deltas between
-    samples, so pass one instance for the whole session. Intel cards without a
-    sysfs product_name are named from the PCI ids database (*pci_ids* overrides
-    the system files); an id missing there reads plainly as "Intel graphics".
-    AMD cards are named from their lspci description (GPU Manager's rule,
-    cached per device); one without any name reads plainly as before.
-    """
+def _nvidia_gpus(run: Callable = None) -> list[GpuInfo]:
+    """All NVIDIA cards: NVML first, else one nvidia-smi call."""
     from spaced_monitor import nvml
     devices = []
     try:
@@ -763,6 +751,27 @@ def all_gpus(run: Callable = None, drm_root: str = "/sys/class/drm",
                                    _num(fields[3]), _num(fields[4]),
                                    _mib_to_bytes(_num(fields[5])),
                                    _mib_to_bytes(_num(fields[6])), fields[0], fields[7]))
+    return devices
+
+
+def all_gpus(run: Callable = None, drm_root: str = "/sys/class/drm",
+             intel: "IntelGpu" = None, pci_ids: Optional[str] = None,
+             rest: "NvidiaRest" = None) -> list[GpuInfo]:
+    """All NVIDIA and DRM devices, without conflating identical model names.
+
+    NVML is preferred; its fallback is one batched, bounded command. DRM
+    supplies AMD/Intel devices even when NVIDIA devices are also present.
+    Only already exposed read-only sysfs attributes are accessed. When *intel*
+    is given, Intel integrated (i915) cards additionally get busy %, frequency,
+    shared memory and power from sysfs; it keeps busy/power deltas between
+    samples, so pass one instance for the whole session. Intel cards without a
+    sysfs product_name are named from the PCI ids database (*pci_ids* overrides
+    the system files); an id missing there reads plainly as "Intel graphics".
+    AMD cards are named from their lspci description (GPU Manager's rule,
+    cached per device); one without any name reads plainly as before.
+    *rest* (nvsleep.NvidiaRest) lets an idle NVIDIA card sleep between readings.
+    """
+    devices = rest.gpus(lambda: _nvidia_gpus(run)) if rest is not None else _nvidia_gpus(run)
     have_nvidia = bool(devices)
     seen = set()
     for card in sorted(glob.glob(os.path.join(drm_root, "card*"))):
@@ -1308,8 +1317,10 @@ class Sampler:
         # One Intel reader per session: it keeps the rc6-residency and powercap
         # energy deltas between samples to derive iGPU busy % and watts.
         self._intel = IntelGpu(drm_root=drm_root, power_root=power_root, clock=clock)
+        from spaced_monitor import nvsleep
+        rest = nvsleep.shared if run is None else None
         self._gpu_fn = gpu_fn if gpu_fn is not None else lambda: all_gpus(
-            run=run, drm_root=drm_root, intel=self._intel)
+            run=run, drm_root=drm_root, intel=self._intel, rest=rest)
         self._legacy_gpu = gpu_fn is not None
         self._iface_fn = iface_fn if iface_fn is not None else lambda: interface_addresses(run)
         self._gpu_extra_fn = gpu_extra_fn if gpu_extra_fn is not None else lambda: nvidia_extra(run)

@@ -188,8 +188,8 @@ class GpuCard(_CardBase):
         self._gauge.set_percent(gpu.percent)
         self._title_lbl.set_text("GPU")
         self._model_lbl.set_text(gpu.name or fmt.EMDASH)
-        self._line1.set_text(fmt.temp(gpu.temp_c))
-        self._line2.set_text(fmt.watts(gpu.power_w))
+        self._line1.set_text("Asleep" if gpu.asleep else fmt.temp(gpu.temp_c))
+        self._line2.set_text("Saving power" if gpu.asleep else fmt.watts(gpu.power_w))
         self.queue_fit()
 
 
@@ -320,7 +320,7 @@ class GpuMemoryCard(_MemoryLikeCard):
             self._gauge.set_percent(None)
             self._big_lbl.set_text(fmt.EMDASH)
             self._bar.set_segments([])
-            self._legend.set_text("")
+            self._legend.set_text("Asleep, saving power" if gpu and gpu.asleep else "")
         self.queue_fit()
 
 def _dot(pal, colour: tuple[float, float, float], text: str) -> str:

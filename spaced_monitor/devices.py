@@ -95,7 +95,7 @@ def device_rows(snap):
             memory_summary, [
                 ("Device identity", g.device_id),
                 ("Used / total", memory_summary),
-                ("Process allocations", "Unavailable from this driver" if g.memory_processes is None else
+                ("Process allocations", "None: the card is asleep" if g.asleep else "Unavailable from this driver" if g.memory_processes is None else
                  "Reported compute and graphics allocations; totals can exclude driver allocations and shared memory")
             ] + (process_rows or ([("Processes", "No process allocations reported")] if g.memory_processes is not None else [])))
         frequency_rows = []
@@ -108,13 +108,14 @@ def device_rows(snap):
         if g.percent is not None and g.usage_note:
             usage_text = f"{usage_text} ({g.usage_note})"
         gpu_rows["gpu:" + g.device_id] = (g.name or "GPU",
+            "Asleep, saving power" if g.asleep else
             f"{fmt.percent(g.percent)} · {fmt.temp(g.temp_c)} · {memory_summary}", [
                 ("Model", g.name or "Unavailable"), ("Device identity", g.device_id),
                 ("Driver", g.driver or "Unavailable"), ("PCIe link", g.pci_link or "Unavailable"),
                 ("Usage", usage_text),
                 ("Temperature", fmt.temp(g.temp_c) + (f" {g.temp_label}" if g.temp_label else "")),
                 ("Board power", fmt.watts(g.power_w)),
-            ] + frequency_rows + memory_rows)
+            ] + ([("State", "Asleep, saving power")] if g.asleep else []) + frequency_rows + memory_rows)
     return {"cpu": rows.pop("cpu"), "memory": rows.pop("memory"), **gpu_rows, **rows}
 
 

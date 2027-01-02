@@ -12,6 +12,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional, Sequence
 
+from spaced_monitor import nvsleep
+
 
 @dataclass
 class ProcUsage:
@@ -419,8 +421,10 @@ class ProcessSampler:
         now = self._clock()
         dt = (now - self._prev_t) if self._prev_t is not None else 0.0
         self._prev_t = now
-        gpu_mem = _gpu_mem_by_pid(self._gpu_run)
-        gpu_sm = _gpu_sm_by_pid(self._gpu_run)
+        gpu_mem, gpu_sm = {}, {}
+        if self._gpu_run is not None or nvsleep.shared.may_ask():
+            gpu_mem = _gpu_mem_by_pid(self._gpu_run)
+            gpu_sm = _gpu_sm_by_pid(self._gpu_run)
         cpu_n = self._ps.cpu_count() or 1
         groups: dict[tuple[str, str], dict] = {}
         pids = self._ps.pids()
